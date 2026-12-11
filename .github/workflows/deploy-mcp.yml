@@ -1,13 +1,14 @@
 # Deploys the MCP server (mcp/) on Cloud Run, service opendata-mcp, served at https://opendata.unytics.io/mcp through
-# the Cloudflare Worker of cloudflare/ (redeployed at the end, when its secrets are set).
+# the Cloudflare Worker of cloudflare/worker.js.
+#
+# The infrastructure is managed by Terraform in unytics/terraform: the service opendata-mcp (its runtime account
+# opendata-mcp, its limits, its public access), the Artifact Registry repository opendata, the secret
+# opendata-github-token (the GitHub token of save_artifact, in Secret Manager), the deployment account
+# opendata-deployer (Workload Identity Federation, no key), the Worker and its route, and the four secrets of this
+# repository this workflow reads: GCP_PROJECT_ID, GCP_REGION, GCP_SERVICE_ACCOUNT, GCP_WORKLOAD_IDENTITY_PROVIDER.
+# This workflow only builds the image, pushes it and deploys a new revision of the service.
 #
 # Runs on main only (after a merge) and by hand; never on a pull request: the gallery does not depend on it.
-# Secrets of the repository (README.md, Maintainers): GCP_PROJECT_ID, GCP_REGION, GCP_SERVICE_ACCOUNT,
-# GCP_WORKLOAD_IDENTITY_PROVIDER (Workload Identity Federation, no key), OPENDATA_GITHUB_TOKEN (optional: without it,
-# save_artifact answers "not configured" and the four other tools work), CLOUDFLARE_API_TOKEN and
-# CLOUDFLARE_ACCOUNT_ID (optional here: the Worker has its own workflow, deploy-worker.yml).
-# The token never appears in the logs: it goes from the secret of the repository to Secret Manager
-# (opendata-github-token) through stdin, and Cloud Run hands it to the server as GITHUB_TOKEN_ODA.
 # No workflow pushes to main: the server opens pull requests, a person merges them.
 name: deploy-mcp
 
@@ -21,7 +22,6 @@ on:
       - 'artifacts/**'
       - 'scripts/catalog.py'
       - 'scripts/validate.py'
-      - 'cloudflare/**'
       - '.github/workflows/deploy-mcp.yml'
   workflow_dispatch:
 
@@ -35,7 +35,7 @@ concurrency:
 env:
   SERVICE: opendata-mcp
   REPOSITORY: opendata          # Artifact Registry repository (Docker), in GCP_REGION
-  SECRET: opendata-github-token # Secret Manager
+  RUNTIME_ACCOUNT: opendata-mcp # runtime account of the service (managed by Terraform)
   PUBLIC_URL: https://opendata.unytics.io/mcp
   SITE_URL: https://opendata.unytics.io
 
@@ -56,17 +56,15 @@ jobs:
           GCP_REGION: ${{ secrets.GCP_REGION }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          HAS_TOKEN: ${{ secrets.OPENDATA_GITHUB_TOKEN != '' }}
         run: |
           missing=()
           for name in GCP_PROJECT_ID GCP_REGION GCP_SERVICE_ACCOUNT GCP_WORKLOAD_IDENTITY_PROVIDER; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error title=MCP server not deployed::Missing secrets of the repository: ${missing[*]}. Set them as README.md says (Maintainers), then run this workflow again (Actions > deploy-mcp > Run workflow)."
+            echo "::error title=MCP server not deployed::Missing secrets of the repository: ${missing[*]}. They are set by Terraform (unytics/terraform): apply it, then run this workflow again (Actions > deploy-mcp > Run workflow)."
             exit 1
           fi
-          [ "$HAS_TOKEN" = true ] || echo "::warning::No OPENDATA_GITHUB_TOKEN: save_artifact will answer 'not configured' (the other tools work)"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -85,53 +83,24 @@ jobs:
           docker push "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
 
-      - name: Store the GitHub token in Secret Manager
-        id: token
-        env:
-          OPENDATA_GITHUB_TOKEN: ${{ secrets.OPENDATA_GITHUB_TOKEN }}
-        run: |
-          if [ -z "$OPENDATA_GITHUB_TOKEN" ]; then
-            echo "stored=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          gcloud secrets describe "$SECRET" --project "$PROJECT_ID" >/dev/null 2>&1 \
-            || gcloud secrets create "$SECRET" --project "$PROJECT_ID" --replication-policy automatic
-          printf '%s' "$OPENDATA_GITHUB_TOKEN" | gcloud secrets versions add "$SECRET" --project "$PROJECT_ID" --data-file=- >/dev/null
-          echo "stored=true" >> "$GITHUB_OUTPUT"
-
       - name: Deploy on Cloud Run
-        env:
-          STORED: ${{ steps.token.outputs.stored }}
         run: |
-          secrets=()
-          [ "$STORED" = true ] && secrets=(--update-secrets "GITHUB_TOKEN_ODA=$SECRET:latest")
           # Memory: DuckDB is capped at 1 GB (ODA_DUCKDB_MEMORY), the download cache lives in /tmp, which Cloud Run
           # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. Two instances at most, none when idle.
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
-            --allow-unauthenticated --port 8080 \
+            --service-account "$RUNTIME_ACCOUNT@$PROJECT_ID.iam.gserviceaccount.com" --port 8080 \
             --min-instances 0 --max-instances 2 --concurrency 20 \
             --cpu 2 --memory 4Gi --timeout 300 \
             --set-env-vars "PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2" \
-            "${secrets[@]}" --quiet
+            --update-secrets GITHUB_TOKEN_ODA=opendata-github-token:latest --quiet
+          # The secret opendata-github-token (Secret Manager, managed by Terraform) is the GitHub token of save_artifact;
+          # only the runtime account reads it. Public access (allUsers invoker) is managed by Terraform too.
 
       - name: Smoke test
         run: |
           url=$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')
           echo "::add-mask::$url"
           python3 .github/workflows/mcp_smoke.py "$url/mcp"
-          # Through Cloudflare, once the DNS and the Worker are in place (README.md, Maintainers): a warning until then
+          # Through Cloudflare (the Worker and its route are deployed by Terraform): a warning if it does not answer
           python3 .github/workflows/mcp_smoke.py "$PUBLIC_URL" \
-            || echo "::warning::$PUBLIC_URL does not answer yet: deploy the Worker (deploy-worker.yml) and check the DNS of opendata"
-
-      - name: Deploy the Cloudflare Worker
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::warning::No CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID: the Worker of opendata.unytics.io/mcp was not deployed"
-            exit 0
-          fi
-          cloudflare/deploy.sh
-          sleep 10
-          python3 .github/workflows/mcp_smoke.py "$PUBLIC_URL"
+            || echo "::warning::$PUBLIC_URL does not answer: check the Worker and its route in unytics/terraform"

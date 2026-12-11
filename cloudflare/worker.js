@@ -1,6 +1,11 @@
-// Cloudflare Worker in front of opendata.unytics.io (route in wrangler.toml: opendata.unytics.io/mcp*):
+// Deployed by Terraform, in unytics/terraform (cloudflare/opendata.tf: Worker opendata-mcp-router, route
+// opendata.unytics.io/mcp*, binding MCP_ORIGIN, compatibility date 2025-06-01), from this file at the commit pinned
+// there: a change here is published only when that pinned commit is changed in unytics/terraform. No workflow of
+// this repository deploys it, and this repository holds no Cloudflare token.
+//
+// Cloudflare Worker in front of opendata.unytics.io (route opendata.unytics.io/mcp*):
 // - /mcp and every path under it (/mcp/, /mcp/health...) are forwarded to the MCP server on Cloud Run (MCP_ORIGIN,
-//   its *.run.app URL, given by deploy.sh). The path is kept as is: the server is served under /mcp
+//   its *.run.app URL, given by Terraform). The path is kept as is: the server is served under /mcp
 //   (PUBLIC_URL=https://opendata.unytics.io/mcp). Method, headers, body and query string are passed on; the answer
 //   is streamed back as it comes (Server-Sent Events included), never buffered.
 // - any other path the route covers (/mcpfoo, /mcp-something) is not the server: it goes on to the static site
@@ -12,7 +17,7 @@
 
 export const PREFIX = '/mcp';
 // A negative TTL means "do not cache"; it takes precedence over the cache rules of the zone since compatibility
-// date 2025-04-02 (see wrangler.toml)
+// date 2025-04-02 (the Worker uses 2025-06-01, set in unytics/terraform)
 export const NO_EDGE_CACHE = { cacheEverything: false, cacheTtlByStatus: { '100-599': -1 } };
 
 export const isServer = (path) => path === PREFIX || path.startsWith(`${PREFIX}/`);
