@@ -29,7 +29,8 @@ scripts/build_site.py          builds _site/: the Host on every page, gallery, s
 pagefind.yml                   one search index for English and French pages (force_language)
 scripts/host.js                the Host: embedDashboard + createDuckDBEngine, navigation without reload, theme
 scripts/render.mjs             renders each artifact in its frame, fails on any error (frame, Host, console),
-                               captures thumbnails, writes a summary of the failures to $GITHUB_STEP_SUMMARY
+                               captures thumbnails, writes the key figures into the pages (key_figures.mjs),
+                               writes a summary of the failures to $GITHUB_STEP_SUMMARY
 scripts/check_site.mjs         smoke test: gallery, filters, search, source pages, navigation without reload,
                                width on a phone, light/dark
 scripts/theme_check.mjs        the light/dark checks of render.mjs and check_site.mjs
@@ -86,8 +87,15 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   (`history.pushState`). DuckDB-WASM starts once, a table already loaded with the same file is kept (least recently
   used dropped past 256 MB), and the next dashboard is loaded in the same frame (`dashboard.load`). On the gallery,
   the engine starts early, and pointing at a card loads the tables of its dashboard. Every page still exists as a file:
-  `/artifacts/<id>/` holds the title, description, sources and attributions, the text of the dashboard (a "Text
-  version" block, for search engines, Pagefind and screen readers) and a "Download the HTML" link.
+  `/artifacts/<id>/` holds the title, description, sources and attributions, the text of the dashboard and a
+  "Download the HTML" link. The figures of a dashboard are computed in its frame, out of reach of search engines:
+  `render.mjs` reads them from the frame once it rendered without error (`scripts/key_figures.mjs`: headings and
+  paragraphs with their inline values, label and value of each score card, the summary each chart gives to screen
+  readers without its totals, the first 10 rows of each table) and writes them under the frame as a "Key figures" /
+  "Chiffres clés" section, dated (frozen at build time, filters at their default; the date of the data of each
+  source: the refresh of its mirror, or the day its original file was read). It replaces the "Text version" block the
+  build writes from the source of the fragment (no figures), which an artifact that fails to render keeps: nothing
+  is made up. Pagefind runs after `render.mjs` and indexes them.
 - **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
   `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
 - **The gallery** (`/`): what the site holds, with no technical detail, a hero at the top (call to action "Analyze open

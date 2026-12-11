@@ -99,3 +99,60 @@ test('a script of an artifact runs in its sandbox: no network, no access to the 
     server.close();
   }
 });
+
+// The key figures (scripts/key_figures.mjs): read from the frame of an artifact rendered without error, written into
+// its page in place of the text version of the build; an artifact that fails keeps its text version, without figures.
+test('the key figures of an artifact rendered without error are written into its page, as text', () => {
+  const page = join(SITE, 'artifacts', 'key-figures', 'index.html');
+  const before = readFileSync(page, 'utf8');
+  assert.match(before, /<!--oda-figures \{"lang": "en", "sources": \[\{"title": "Our World in Data, CO₂ emissions", "mirror_refreshed": "\d{4}-\d{2}-\d{2}"\}\]\}-->/);
+  assert.match(before, /<!--oda-text--><details>/);
+  const { status, out } = render('key-figures');
+  assert.equal(status, 0, out);
+  assert.match(out, /key figures: 1 values, 1 charts, 1 tables/);
+  const html = readFileSync(page, 'utf8');
+  const section = html.slice(html.indexOf('<section class="oda-figures"'), html.indexOf('</section>', html.indexOf('<section class="oda-figures"')));
+  assert.ok(section.length > 0, 'no key figures section');
+  assert.ok(html.indexOf('id="oda-after"') < html.indexOf('<section class="oda-figures"'), 'the section is in #oda-after, under the frame');
+  assert.ok(html.indexOf('<section class="oda-figures"') < html.indexOf('<section class="oda-footer"'));
+  assert.match(section, /<h2 id="oda-figures-title">Key figures<\/h2>/);
+  assert.match(section, /As of \d{1,2} [A-Z][a-z]+ \d{4}: values computed from the data when this page was built/);
+  assert.match(section, /Data: Our World in Data, CO₂ emissions: Parquet mirror refreshed on \d{1,2} [A-Z][a-z]+ \d{4}\./);
+  // The values the components showed (owid-co2.parquet, 2020): the inline value of the heading, the score card,
+  // the summary of the chart, the rows of the table, in the order of the page
+  assert.match(section, /<p class="oda-finding">France emitted 281 Mt of CO₂ in 2020<\/p>/);
+  assert.match(section, /<p>A paragraph of the fixture &lt;b&gt; with markup in its text\.<\/p>/);
+  assert.match(section, /<dt>France, 2020 \(Mt\)<\/dt><dd>281<\/dd>/);
+  assert.match(section, /<h3>By country<\/h3>/);
+  assert.match(section, /<li>Bar chart: Four countries in 2020 \(Mt\)[^<]*highest 647 \(Germany\)[^<]*<\/li>/);
+  assert.doesNotMatch(section, /total/);
+  assert.match(section, /<h3>The four<\/h3><div class="scroll"><table><thead><tr><th>country<\/th><th>CO2<\/th><\/tr><\/thead><tbody><tr><td>Germany<\/td><td>647<\/td><\/tr><tr><td>Italy<\/td><td>301<\/td><\/tr><tr><td>France<\/td><td>281<\/td><\/tr><tr><td>Spain<\/td><td>209<\/td><\/tr><\/tbody><\/table><\/div>/);
+  // One text of the dashboard: the text version of the build is gone, and nothing of the fragment's SQL
+  assert.doesNotMatch(html, /oda-text|<!--oda-figures/);
+  assert.doesNotMatch(section, /select |source-view/);
+});
+
+test('an artifact that fails keeps its text version, without figures', () => {
+  const { status } = render('refused-function');
+  assert.equal(status, 1);
+  const html = readFileSync(join(SITE, 'artifacts', 'refused-function', 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /class="oda-figures"/);
+  assert.match(html, /<!--oda-text--><details><summary>Text version<\/summary>/);
+});
+
+test('key figures: only what the frame gave, escaped, in the language of the page', async () => {
+  const { keyFiguresHtml, injectKeyFigures, pageInfo } = await import('../scripts/key_figures.mjs');
+  assert.equal(keyFiguresHtml([{ kind: 'text', text: 'Only words' }], { lang: 'en' }), null, 'no figure: no section');
+  const section = keyFiguresHtml([{ kind: 'finding', text: 'A <finding>' }, { kind: 'kpi', label: 'Tués', value: '3 515' }],
+    { lang: 'fr', date: new Date('2026-12-11T12:00:00Z'), sources: [{ title: 'BAAC', mirror_refreshed: null }] });
+  assert.match(section, /^<section class="oda-figures" id="key-figures" lang="fr"/);
+  assert.match(section, /<h2 id="oda-figures-title">Chiffres clés<\/h2>/);
+  assert.match(section, /Au 11 décembre 2026 : valeurs calculées/);
+  assert.match(section, /Données : BAAC : fichier de l'éditeur lu le 11 décembre 2026\./);
+  assert.match(section, /<p class="oda-finding">A &lt;finding&gt;<\/p>/);
+  assert.match(section, /<dt>Tués<\/dt><dd>3 515<\/dd>/);
+  const page = '<div id="oda-after"><!--oda-figures {"lang": "fr", "sources": []}-->\n<section class="oda-footer"><!--oda-text--><details>x</details><!--/oda-text-->\n</section></div>';
+  assert.deepEqual(pageInfo(page), { lang: 'fr', sources: [] });
+  assert.equal(injectKeyFigures(page, '<section>K</section>'), '<div id="oda-after"><section>K</section>\n<section class="oda-footer"></section></div>');
+  assert.equal(injectKeyFigures('<p>no place</p>', '<section>K</section>'), null);
+});
