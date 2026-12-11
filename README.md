@@ -35,6 +35,9 @@ scripts/check_site.mjs         smoke test: gallery, filters, search, source page
 scripts/theme_check.mjs        the light/dark checks of render.mjs and check_site.mjs
 scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB (run by hand)
 scripts/bump_bi_components.py  moves the gallery to another version of BI Components, in one command
+scripts/brand_assets.mjs       favicon.ico, apple-touch-icon.png, og-image.png in static/, from static/favicon.svg
+                               and a capture of a dashboard of the published site (run by hand)
+static/                        favicons and the image for social networks, copied to the root of the site
 tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
                                render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
@@ -86,12 +89,23 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   version" block, for search engines, Pagefind and screen readers) and a "Download the HTML" link.
 - **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
   `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
-- **The gallery** (`/`): what the site is and the address of the MCP connector at the top, then a catalogue: the
+- **The gallery** (`/`): what the site holds, with no technical detail, a call to action ("Build your own from
+  Claude", then promote it in the gallery) and the address of the MCP connector at the top, then a catalogue: the
   Pagefind search, filters by topic and language (topics come from the tags of `meta.yaml`, `TOPICS` in
   `build_site.py`; `host.js` hides the other cards, nothing is fetched), compact rows of dashboards, and "Use it in
   Claude" in three steps. Pagefind builds one index for both languages (`pagefind.yml`), so a search from any page
   finds the French and English dashboards; the page of an artifact puts its text in a `<section>` (Pagefind skips
   `<footer>`).
+- **Vision** (`/vision/`): why the gallery exists and the real path, in four steps and a diagram, from a
+  conversation in Claude to a dashboard published for everyone (connector, `save_artifact`, review, merge); in the
+  header, the footer and the intro.
+- **How it works** (`/how-it-works/`): the technical side kept off the gallery (computed in the browser with
+  DuckDB-WASM, one HTML file per dashboard written with BI Components, the sandbox, the sources, the path from Claude
+  to a pull request labelled `artifact`); linked from the intro and the footer.
+- **Favicons and sharing**: every page of the Host has the favicons of `static/` (the logo of Open Data Analytics on
+  unytics.io), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with
+  absolute addresses. The page of an artifact shares its own title, description and thumbnail; the other pages share
+  `og-image.png` (made by `scripts/brand_assets.mjs` from a real dashboard). `host.js` swaps these tags on navigation.
 - **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
   the page (link to unytics.io/bi-components), and the GitHub repository.
 - **Audience**: Plausible (`data-domain="unytics.io"`, the site of BI Components, filtered by hostname), in the

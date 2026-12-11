@@ -94,7 +94,7 @@ def test_search_query_run_queries_save_artifact_then_both_renders(running, tmp_p
 
     # The gallery version: the repository with the files of the pull request, built and rendered
     copy = tmp_path / "repo"
-    for name in ("scripts", "sources", "data", "artifacts"):
+    for name in ("scripts", "static", "sources", "data", "artifacts"):
         shutil.copytree(ROOT / name, copy / name)
     (copy / "node_modules").symlink_to(ROOT / "node_modules")
     shutil.copy(ROOT / "package.json", copy / "package.json")

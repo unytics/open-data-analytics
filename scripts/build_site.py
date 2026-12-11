@@ -14,6 +14,9 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 - /artifacts/<id>/<id>.html: the page to download, a whole document of its own (bi-components.js, the fragment with the
   addresses of the mirrors made absolute, the attributions);
 - /sources/<id>/: one page per source (description, licence, attribution, columns, artifacts that use it);
+- /vision/: why the gallery exists, and the path from Claude to a published dashboard;
+- /how-it-works/: the technical side of the gallery, kept off the home page;
+- /favicon.svg, /favicon.ico, /apple-touch-icon.png, /og-image.png: copied from static/ (scripts/brand_assets.mjs);
 - /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools.
 
 Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
@@ -62,6 +65,16 @@ ANALYTICS = """<script defer data-domain="unytics.io" src="https://plausible.io/
 <script>window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments) }</script>
 """
 INTER = BI_COMPONENTS_BASE + "inter.woff2"
+# Favicons and the image for social networks: static/ is copied to the root of the site. favicon.svg is the logo of
+# Open Data Analytics on unytics.io; the other files are made from it by scripts/brand_assets.mjs (og-image.png with a
+# capture of a real dashboard of the site).
+STATIC_DIR = ROOT / "static"
+SITE_NAME = "Open Data Analytics"
+HEADLINE = "Open data, analyzed from your Claude or ChatGPT"
+SITE_DESCRIPTION = ("Find and analyze public data from your own Claude or ChatGPT with one MCP connector, then propose your "
+                    "dashboard to the gallery: each proposal is reviewed before it is published for everyone.")
+OG_IMAGE = ("/og-image.png", 1200, 630, "Open Data Analytics: a dashboard of the gallery, the logo and the title")
+THEME_COLOR = "#0e7490"  # the cyan of BI Components (--accent of the site)
 
 E = html.escape
 
@@ -166,7 +179,7 @@ header.site .wrap{{display:grid;grid-template-columns:auto 1fr auto;align-items:
 a.home{{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--ink);text-decoration:none;letter-spacing:-.01em;white-space:nowrap}}
 a.home svg{{flex:none}}
 header.site nav{{display:flex;gap:4px;font-size:15px;overflow-x:auto;scrollbar-width:none}}
-header.site nav a{{color:var(--muted);text-decoration:none;padding:8px 10px;border-radius:6px;white-space:nowrap}}
+header.site nav a{{flex:none;color:var(--muted);text-decoration:none;padding:8px 10px;border-radius:6px;white-space:nowrap}}
 header.site nav a:hover{{color:var(--ink);background:var(--panel)}}
 header.site nav a[aria-current="page"]{{color:var(--ink);font-weight:600}}
 .oda-theme{{display:inline-flex;align-items:center;gap:8px;font:inherit;font-size:14px;line-height:1;min-height:36px;padding:0 12px;border-radius:999px;cursor:pointer;color:var(--ink);background:transparent;border:1px solid var(--rule)}}
@@ -279,7 +292,18 @@ footer.site .links{{display:flex;flex-direction:column;gap:6px}}
 HOME_CSS = """
 .intro{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 48px;align-items:start;padding-bottom:28px}
 .intro h1{font-size:clamp(30px,4vw,46px);max-width:18ch}
+.prose>*{max-width:72ch}
+.prose h2{margin:32px 0 8px}
+.prose p{margin:0 0 12px}
 .intro .lede{margin:0}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 0}
+.cta .btn{min-height:44px;font-size:16px;padding:0 18px}
+.cta-note{margin:12px 0 0;font-size:15px}
+.cycle{display:block;width:100%;max-width:560px;height:auto;margin:8px 0 20px;color:var(--accent)}
+.cycle text{fill:var(--ink);font:650 22px Inter,system-ui,sans-serif}
+.cycle text.sub{fill:var(--muted);font-weight:400;font-size:18px}
+.prose ol{padding-left:1.3em}
+.prose li{margin:0 0 10px}
 .mini{background:var(--tint);border-radius:12px;padding:18px 20px;font-size:15px}
 .mini h2{font-size:17px;margin:0 0 4px}
 .mini p{margin:0;color:var(--muted)}
@@ -338,12 +362,42 @@ def footer_text(lang: str) -> str:
             " licence and attribution.")
 
 
+def social_tags(*, title: str, description: str, path: str, lang: str, og_type: str = "website",
+                image: tuple[str, int, int, str] = OG_IMAGE) -> str:
+    """Favicons, theme colour, Open Graph and Twitter card of a page of the Host (absolute addresses, as the networks ask)."""
+    src, width, height, alt = image
+    locale = "fr_FR" if lang == "fr" else "en_US"
+    return f"""<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="{THEME_COLOR}">
+<meta property="og:site_name" content="{SITE_NAME}">
+<meta property="og:type" content="{E(og_type)}">
+<meta property="og:title" content="{E(title)}">
+<meta property="og:description" content="{E(description)}">
+<meta property="og:url" content="{SITE_URL}{E(path)}">
+<meta property="og:locale" content="{locale}">
+<meta property="og:image" content="{SITE_URL}{E(src)}">
+<meta property="og:image:width" content="{width}">
+<meta property="og:image:height" content="{height}">
+<meta property="og:image:alt" content="{E(alt)}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{E(title)}">
+<meta name="twitter:description" content="{E(description)}">
+<meta name="twitter:image" content="{SITE_URL}{E(src)}">
+<meta name="twitter:image:alt" content="{E(alt)}">
+"""
+
+
 def layout(title: str, body: str, *, csp: str, after: str = "", description: str = "", lang: str = "en",
-           pagefind_body: bool = False, section: str = "") -> str:
+           pagefind_body: bool = False, section: str = "", path: str = "/", og_title: str = "",
+           og_type: str = "website", image: tuple[str, int, int, str] = OG_IMAGE) -> str:
     pf = " data-pagefind-body" if pagefind_body else ""
     desc = f'<meta name="description" content="{E(description)}">\n' if description else ""
+    social = social_tags(title=og_title or title, description=description or SITE_DESCRIPTION, path=path, lang=lang,
+                         og_type=og_type, image=image)
     def nav(href: str, label: str, key: str) -> str:
-        current = ' aria-current="page"' if key == section else ""
+        current = ' aria-current="page"' if key and key == section else ""
         return f'<a href="{href}"{current}>{label}</a>'
     return f"""<!DOCTYPE html>
 <html lang="{E(lang)}" data-theme="light">
@@ -352,7 +406,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-{desc}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
+{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
 <script type="module" src="/assets/host.js"></script>
 <link rel="stylesheet" href="/assets/site.css">
 </head>
@@ -360,7 +414,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <a class="skip" href="#oda-main">Skip to content</a>
 <header class="site"><div class="wrap">
 <a class="home" href="/">{MARK}<span>Open Data Analytics</span></a>
-<nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/#claude", "Use in Claude", "")}{nav(REPO_URL, "GitHub", "")}</nav>
+<nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/#claude", "Use in Claude", "")}{nav("/vision/", "Vision", "vision")}{nav(REPO_URL, "GitHub", "")}</nav>
 {theme_button()}
 </div></header>
 <main id="oda-main" tabindex="-1"{pf}>
@@ -372,7 +426,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 </div>
 <footer class="site" id="oda-site-footer" lang="{E(lang)}"><div class="wrap">
 <p>{footer_text(lang)}</p>
-<p class="links"><a href="/sources/">Sources and licences</a><a href="{CONTRIBUTING_URL}">Contribute</a><a href="{BI_URL}">BI Components</a></p>
+<p class="links"><a href="/vision/">Vision</a><a href="/how-it-works/">How it works</a><a href="/sources/">Sources and licences</a><a href="{CONTRIBUTING_URL}">Contribute</a><a href="{BI_URL}">BI Components</a></p>
 <p class="oda-legal"><a href="{UNYTICS_URL}">© {dt.date.today().year} Unytics</a><a href="{BI_URL}">{'Fait avec BI Components' if lang == 'fr' else 'Made with BI Components'} {BI_COMPONENTS_VERSION}</a><a href="{REPO_URL}">GitHub</a></p>
 </div></footer>
 </body>
@@ -457,7 +511,7 @@ def claude_steps() -> str:
 <li><h3>Add the connector</h3><p>In Claude: Settings, Connectors, Add custom connector. No account or key.</p>
 <div class="copy"><label class="sr-only" for="oda-mcp-url">Address of the connector</label><input id="oda-mcp-url" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url">Copy</button></div></li>
 <li><h3>Ask about open data</h3><p>Claude searches this catalog or the web for a dataset, analyses it with DuckDB and draws a live dashboard in the conversation.</p></li>
-<li><h3>Publish it here</h3><p>Ask Claude to propose the dashboard to the gallery: it opens a pull request that a person reviews. Or <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p></li>
+<li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard to the gallery: it opens a pull request that a person reviews before it is published here. Or <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p></li>
 </ol>"""
 
 
@@ -468,13 +522,15 @@ def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) ->
     src_list = "".join(f'<a href="/sources/{E(sid)}/">{E(name)}</a>' for name, sid in names)
     body = f"""<div class="wrap page">
 <section class="intro">
-<div><h1>Open data, analysed in your browser</h1>
-<p class="lede">{n} dashboards on {ns} public datasets: energy, climate, prices, housing, road safety. Your browser
-downloads the data and computes every figure with DuckDB-WASM. Each dashboard is one HTML file written with
-<a href="{BI_URL}">BI Components</a>: download it, change it, or build your own from Claude.</p></div>
+<div><h1>{HEADLINE}</h1>
+<p class="lede">Add one connector to your Claude or ChatGPT and explore public data: energy, climate, prices, housing,
+road safety. From Claude, propose your dashboard to this gallery in the same conversation, with no code repository to
+open. Each proposal is reviewed before it is published here, for everyone.</p>
+<div class="cta"><a class="btn" href="#claude">Build your own from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
+<p class="cta-note"><a href="/how-it-works/">How it works</a></p></div>
 <aside class="mini" aria-labelledby="mini-title"><h2 id="mini-title">Use it in Claude</h2><p>Add this address as a connector, ask a question on open data, get a live dashboard.</p>
 <div class="copy"><label class="sr-only" for="oda-mcp-url-top">Address of the connector</label><input id="oda-mcp-url-top" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url-top">Copy</button></div>
-<p class="more"><a href="#claude">How it works</a></p></aside>
+<p class="more"><a href="#claude">The three steps</a></p></aside>
 </section>
 <section class="finder" id="dashboards" aria-label="Dashboards">
 <div class="search" id="search"></div>
@@ -494,8 +550,8 @@ DuckDB and build a dashboard with you.</p>
 {claude_steps()}
 </section>
 </div>"""
-    return layout("Open Data Analytics: dashboards on open data", body, csp=csp, section="home",
-                  description="Dashboards on open data, computed in your browser with DuckDB-WASM, and an MCP server to use them in Claude.")
+    return layout(f"{HEADLINE} | {SITE_NAME}", body, csp=csp, section="home", og_title=HEADLINE,
+                  description=SITE_DESCRIPTION)
 
 
 def sources_index(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
@@ -513,7 +569,91 @@ are mirrored as small Parquet files in <a href="{REPO_URL}/tree/main/data">data/
 <div class="scroll"><table class="stack"><thead><tr><th>Source</th><th>Publisher</th><th>Licence</th><th>Updated</th><th class="num">Dashboards</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
 </div>"""
-    return layout("Sources: Open Data Analytics", body, csp=csp, section="sources")
+    return layout("Sources: Open Data Analytics", body, csp=csp, section="sources", path="/sources/",
+                  description=f"The {len(sources)} open datasets of the dashboards, each with its publisher, licence and attribution.")
+
+
+# The cycle of the Vision page: four outlined boxes in one hue (currentColor: the accent, light or dark), arrows between
+CYCLE = """<svg class="cycle" viewBox="0 0 460 300" role="img" aria-labelledby="cycle-title">
+<title id="cycle-title">Analyze in Claude, propose through the connector, reviewed by a person, published for everyone, then reused in Claude</title>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="2">
+<rect x="2" y="16" width="186" height="84" rx="12"/><rect x="272" y="16" width="186" height="84" rx="12"/>
+<rect x="272" y="200" width="186" height="84" rx="12"/><rect x="2" y="200" width="186" height="84" rx="12"/>
+<path d="M194 58H264" marker-end="url(#arrow)"/><path d="M365 106V192" marker-end="url(#arrow)"/>
+<path d="M266 242H196" marker-end="url(#arrow)"/><path d="M95 194V108" marker-end="url(#arrow)"/>
+</g>
+<text x="95" y="53" text-anchor="middle">1. Analyze</text><text class="sub" x="95" y="80" text-anchor="middle">in your Claude</text>
+<text x="365" y="53" text-anchor="middle">2. Propose</text><text class="sub" x="365" y="80" text-anchor="middle">via the connector</text>
+<text x="365" y="237" text-anchor="middle">3. Reviewed</text><text class="sub" x="365" y="264" text-anchor="middle">by a person</text>
+<text x="95" y="237" text-anchor="middle">4. Published</text><text class="sub" x="95" y="264" text-anchor="middle">for everyone</text>
+</svg>"""
+
+
+def vision(csp: str) -> str:
+    """Why the gallery exists, and the real path from a conversation in Claude to a published dashboard."""
+    body = f"""<div class="wrap page prose">
+<h1>Vision</h1>
+<p class="lede">Anyone should be able to use a data product with their own tools, and help keep it alive for everyone.</p>
+<p>We want anyone to take open data and run their own analyses on it with their own assistant, Claude or ChatGPT,
+not with a tool picked for them. And when an analysis is worth keeping, it should not stay in one conversation: it should become a dashboard
+everyone can open, here.</p>
+<p>Governance is that of open source: each proposal is a pull request, reviewed by a person before it is published.
+But you never have to open a repository: everything goes through the connector, from your Claude.</p>
+<h2>From your Claude to everyone</h2>
+{CYCLE}
+<ol>
+<li><strong>Analyze.</strong> Add the connector <code>{MCP_URL}</code> in Claude (no account, no key). Ask a question:
+Claude searches the catalog or the web for a dataset, queries it and draws a live dashboard in the conversation.</li>
+<li><strong>Propose.</strong> Ask Claude to publish it. The connector checks the dashboard against the rules of the
+gallery and opens a pull request labelled <code>artifact</code>; Claude gives you its link. No GitHub account needed.</li>
+<li><strong>Reviewed.</strong> The checks of the gallery render the dashboard; a person reviews its data, licence and
+text, then merges it or asks for changes.</li>
+<li><strong>Published.</strong> Once merged, the site is rebuilt and the dashboard is online for everyone, ready to be
+opened, downloaded or reused from Claude.</li>
+</ol>
+<p>The connector is a standard MCP server, so ChatGPT can use it too for the analysis. We have tested this path in
+Claude only, and the live dashboard in the conversation is a Claude artifact: proposing a dashboard is, for now, a
+path for Claude.</p>
+<p class="cta"><a class="btn" href="/#claude">Build your own from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
+</div>"""
+    return layout("Vision: Open Data Analytics", body, csp=csp, path="/vision/", pagefind_body=True, section="vision",
+                  description="Anyone should be able to analyze open data from their own Claude or ChatGPT, then propose a dashboard "
+                              "through the connector, reviewed before it is published for everyone.")
+
+
+def how_it_works(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
+    """The technical side of the gallery, kept off the home page: computed in the browser, one HTML file per dashboard
+    written with BI Components, the sandbox, the sources, and how a dashboard made in Claude reaches the gallery."""
+    body = f"""<div class="wrap page prose">
+<h1>How it works</h1>
+<p class="lede">What happens when you open a dashboard of the gallery, and how a dashboard gets here.</p>
+<h2>Computed in your browser</h2>
+<p>Each dashboard reads public data straight from its publisher, or from a small Parquet mirror on this site when the
+original file cannot be read by a browser. DuckDB-WASM, a database that runs in your browser, computes every figure:
+no server computes anything, and live sources are read again at each visit.</p>
+<h2>One HTML file per dashboard</h2>
+<p>Each dashboard is written with <a href="{BI_URL}">BI Components</a>, web components for dashboards (charts, tables,
+score cards, filters) described in HTML and SQL. Every page has a <em>Download the HTML</em> button: the file works
+anywhere, opened from disk too. Change it, or start your own from it; the code of each one is on
+<a href="{REPO_URL}/tree/main/artifacts">GitHub</a>.</p>
+<h2>A sandbox for every dashboard</h2>
+<p>On this site, a dashboard is shown in a sandboxed frame: no network, no access to the page around it. Its data is
+loaded by the site, which answers only the queries that pass the safety checks of BI Components.</p>
+<h2>Open sources, stated licences</h2>
+<p>The {len(sources)} datasets of the {len(artifacts)} dashboards each state their publisher, licence and attribution:
+see <a href="/sources/">Sources</a>.</p>
+<h2>From Claude to the gallery</h2>
+<p>Add the connector <code>{MCP_URL}</code> in Claude. Ask a question on open data: Claude searches this catalog or
+the web for a dataset, queries it with DuckDB and draws a live dashboard in the conversation. When you ask it to
+propose the dashboard to the gallery, it opens a pull request on <a href="{REPO_URL}/pulls">GitHub</a>, labelled
+<code>artifact</code>. The checks of the gallery render it (no error, light and dark), a person reviews it, and once
+merged it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
+<p class="cta"><a class="btn" href="/#claude">Build your own from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
+</div>"""
+    return layout("How it works: Open Data Analytics", body, csp=csp, path="/how-it-works/", pagefind_body=True,
+                  description="How the dashboards of the gallery are computed in your browser, written with BI Components, "
+                              "sandboxed, sourced, and how one made in Claude is proposed to the gallery.")
 
 
 def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
@@ -549,7 +689,7 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
 {sql}{notes}
 </div>"""
     return layout(f"{s['title']}: Open Data Analytics", body, csp=csp, description=s["description"][:300],
-                  pagefind_body=True, section="sources")
+                  pagefind_body=True, section="sources", path=f"/sources/{sid}/")
 
 
 # --- Artifacts --------------------------------------------------------------------------------------------------
@@ -662,7 +802,8 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 </div></details>
 </section>"""
     return layout(f"{meta['title']}: Open Data Analytics", body, csp=csp, after=after, description=meta["description"],
-                  lang=lang, pagefind_body=True, section="home")
+                  lang=lang, pagefind_body=True, section="home", path=f"/artifacts/{aid}/", og_title=meta["title"],
+                  og_type="article", image=(f"/artifacts/{aid}/thumbnail.png", 600, 375, meta["title"]))
 
 
 def download_page(aid: str, meta: dict, sources: dict[str, dict], src: Path = ARTIFACTS_DIR) -> str:
@@ -725,6 +866,8 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
     out.mkdir(parents=True)
     if DATA_DIR.exists():
         shutil.copytree(DATA_DIR, out / "data")
+    for f in sorted(STATIC_DIR.iterdir()):
+        shutil.copyfile(f, out / f.name)
     write(out / "assets" / "site.css", site_css())
     write(out / "assets" / "theme.js", THEME_JS)
     write(out / "assets" / "host.js", host_js())
@@ -740,6 +883,8 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
         write(out / "sources" / sid / "index.html", source_page(sid, s, artifacts, sources, csp))
     write(out / "sources" / "index.html", sources_index(artifacts, sources, csp))
     write(out / "index.html", home_page(artifacts, sources, csp))
+    write(out / "how-it-works" / "index.html", how_it_works(artifacts, sources, csp))
+    write(out / "vision" / "index.html", vision(csp))
     write(out / "404.html", layout("Not found: Open Data Analytics",
                                    '<h1>Not found</h1><p class="lede">This page does not exist. '
                                    'Back to the <a href="/">gallery</a>.</p>', csp=csp))

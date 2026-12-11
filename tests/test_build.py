@@ -110,3 +110,49 @@ def test_the_gallery_has_filters_and_the_connector():
 def test_topics_from_tags_in_both_languages():
     assert build_site.topics_of({"tags": ["énergie", "prix"]}) == ["Energy", "Prices"]
     assert build_site.topics_of({"tags": ["something new"]}) == ["Other"]
+
+
+def social(out: str) -> dict[str, str]:
+    return dict(re.findall(r'<meta (?:property|name)="((?:og|twitter):[a-z:_]+)" content="([^"]*)">', out))
+
+
+def test_favicons_and_social_tags_on_every_page_of_the_host(tmp_path):
+    build_site.build(tmp_path / "site")
+    site = tmp_path / "site"
+    for name in ("favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-image.png"):
+        assert (site / name).stat().st_size > 0, name
+    assert (site / "og-image.png").stat().st_size < 300_000
+    pages = {"/": site / "index.html", "/sources/": site / "sources" / "index.html",
+             "/how-it-works/": site / "how-it-works" / "index.html", "/vision/": site / "vision" / "index.html"}
+    pages.update({f"/artifacts/{a}/": site / "artifacts" / a / "index.html" for a in ARTIFACTS})
+    pages.update({f"/sources/{s}/": site / "sources" / s / "index.html" for s in SOURCES})
+    for path, file in pages.items():
+        out = file.read_text()
+        assert '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' in out and 'href="/favicon.ico"' in out, path
+        assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' in out
+        assert f'<meta name="theme-color" content="{build_site.THEME_COLOR}">' in out
+        tags = social(out)
+        assert tags["og:url"] == build_site.SITE_URL + path, path
+        assert tags["og:image"].startswith(build_site.SITE_URL + "/") and tags["og:title"] and tags["og:description"]
+        assert tags["og:type"] in {"website", "article"} and tags["twitter:card"] == "summary_large_image"
+    for aid, meta in ARTIFACTS.items():
+        tags = social(pages[f"/artifacts/{aid}/"].read_text())
+        assert tags["og:title"] == build_site.E(meta["title"]) and tags["og:type"] == "article"
+        assert tags["og:image"] == f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png"
+    home = social(pages["/"].read_text())
+    assert home["og:image"] == build_site.SITE_URL + "/og-image.png"
+    assert home["og:title"] == home["twitter:title"] == build_site.HEADLINE == "Open data, analyzed from your Claude or ChatGPT"
+    assert f"<h1>{build_site.HEADLINE}</h1>" in pages["/"].read_text() and f"<title>{build_site.HEADLINE} | " in pages["/"].read_text()
+
+
+def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
+    out = build_site.home_page(ARTIFACTS, SOURCES, CSP)
+    intro = out[out.index('<section class="intro">'):out.index("</section>")]
+    for word in ("DuckDB", "BI Components", "HTML file", "browser"):
+        assert word not in intro, word
+    assert '<a class="btn" href="#claude">Build your own from Claude</a>' in intro
+    assert 'href="/how-it-works/"' in intro and 'href="/vision/"' in intro and "reviewed" in intro
+    page = build_site.how_it_works(ARTIFACTS, SOURCES, CSP)
+    assert "DuckDB-WASM" in page and build_site.BI_URL in page and build_site.MCP_URL in page and "data-pagefind-body" in page
+    page = build_site.vision(CSP)
+    assert "<svg" in page and build_site.MCP_URL in page and "<code>artifact</code>" in page and "data-pagefind-body" in page

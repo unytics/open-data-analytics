@@ -217,9 +217,12 @@ async function navigate(url, push) {
   document.title = doc.title;
   root.lang = doc.documentElement.lang || 'en';
   for (const id of ['oda-main', 'oda-after', 'oda-site-footer']) document.getElementById(id).replaceWith(doc.getElementById(id));
-  const description = doc.querySelector('meta[name="description"]')?.content;
-  const current = document.querySelector('meta[name="description"]');
-  if (current && description !== undefined) current.content = description;
+  // The description, Open Graph and Twitter tags of the new page (for the share buttons of the browser and extensions)
+  const SOCIAL = 'meta[name="description"], meta[property^="og:"], meta[name^="twitter:"]';
+  document.head.querySelectorAll(SOCIAL).forEach((m) => m.remove());
+  const csp = document.head.querySelector('meta[http-equiv="Content-Security-Policy"]');
+  const anchor = document.head.querySelector('meta[name="theme-color"]') || csp;
+  anchor.after(...[...doc.head.querySelectorAll(SOCIAL)].map((m) => document.importNode(m, true)));
   if (url.hash) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView();
   else if (push) window.scrollTo(0, 0);
   render();
