@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import html
 import json
 import os
@@ -398,6 +399,11 @@ def site_css() -> str:
     return BASE_CSS + HOME_CSS
 
 
+# The address of the style sheet carries a hash of its content: the edge keeps /assets/site.css for hours, and a new
+# page must not be shown with the old styles.
+CSS_HREF = "/assets/site.css?v=" + hashlib.sha256(site_css().encode()).hexdigest()[:10]
+
+
 # --- Pages ----------------------------------------------------------------------------------------------------
 #
 # Every page is the Host: the same header, #oda-main (its content), #oda-stage (the frame of the artifact, empty and
@@ -466,7 +472,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <title>{E(title)}</title>
 {desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
 <script type="module" src="/assets/host.js"></script>
-<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="{CSS_HREF}">
 </head>
 <body>
 <a class="skip" href="#oda-main">Skip to content</a>
