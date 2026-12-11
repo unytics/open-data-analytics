@@ -10,14 +10,9 @@ columns:
 - description: Nom du département
   name: libelle_departement
   type: VARCHAR
-- description: Code INSEE de la commune
+- description: Code INSEE de la commune, pour les présidentielles seulement (vide pour les autres scrutins, agrégés
+    par département dans le miroir)
   name: code_commune
-  type: VARCHAR
-- description: Nom de la commune
-  name: libelle_commune
-  type: VARCHAR
-- description: Code du bureau de vote
-  name: code_bv
   type: VARCHAR
 - description: Inscrits sur les listes électorales
   name: inscrits
@@ -38,23 +33,36 @@ columns:
   name: exprimes
   type: INTEGER
 cors: true
-description: 'Une ligne par bureau de vote et par scrutin (présidentielles, législatives, européennes, régionales,
-  départementales, cantonales, municipales, de 1999 à 2026) : inscrits, abstentions, votants, blancs, nuls et exprimés.
-  id_election suit le format année_type_tour, par exemple 2022_pres_t1.'
+description: 'Résultats généraux des scrutins (présidentielles, législatives, européennes, régionales, départementales,
+  cantonales, municipales, de 1999 à 2026) : inscrits, abstentions, votants, blancs, nuls et exprimés. id_election suit
+  le format année_type_tour, par exemple 2022_pres_t1. Le fichier d''origine a une ligne par bureau de vote ; le miroir
+  a une ligne par commune et par scrutin pour les présidentielles, une ligne par département et par scrutin pour les
+  autres.'
 format: parquet
 homepage: https://www.data.gouv.fr/datasets/donnees-des-elections-agregees/
 licence: Licence Ouverte 2.0 (Etalab)
 licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
-notes: 'Fichier de 71 Mo, CORS non testé : un miroir est conseillé. Le tableau de bord n''utilise que des sommes,
-  donc un miroir agrégé par scrutin et commune (sans code_bv) avec les colonnes ci-dessus suffit. Mayotte, les collectivités
+notes: 'Le fichier d''origine (71 Mo, 3,2 millions de lignes) est lisible par les navigateurs (CORS) mais trop lourd
+  pour une page : utiliser le miroir (3,4 Mo). Agrégé par commune pour tous les scrutins, il ferait 14 Mo ; il garde
+  donc les communes pour les présidentielles seulement. Mayotte, les collectivités
   d''outre-mer et les Français de l''étranger manquent en 2002 et 2007 ; les municipales d''avant 2014 sont partielles
   ; les codes des départements d''outre-mer changent selon les scrutins (ZA ou 971).'
 original_url: https://data-pipeline-open.s3.sbg.io.cloud.ovh.net/elections/general_results.parquet
 publisher: Ministère de l'Intérieur, agrégé par data.gouv.fr
-size: 71 MB
+size: 71 MB Parquet, 3.2 million rows (one per polling station); mirror 3.4 MB
 tags:
 - elections
 - france
 - abstention
-title: Élections françaises depuis 1999, résultats généraux par bureau de vote
+title: Élections françaises depuis 1999, résultats généraux par commune ou par département
 update_frequency: after each election
+mirror: data/elections-fr-general-results.parquet
+mirror_sql: |
+  select id_election, code_departement, any_value(libelle_departement) as libelle_departement,
+    case when id_election like '%\_pres\_%' escape '\' then code_commune end as code_commune,
+    sum(inscrits)::integer as inscrits, sum(abstentions)::integer as abstentions, sum(votants)::integer as votants,
+    sum(blancs)::integer as blancs, sum(nuls)::integer as nuls, sum(exprimes)::integer as exprimes
+  from read_parquet('{input}')
+  group by all
+  order by code_departement, code_commune, id_election
+mirror_refreshed: 2026-12-11
