@@ -250,3 +250,152 @@ def test_robots_txt_points_to_the_sitemap(tmp_path):
     robots = (tmp_path / "site" / "robots.txt").read_text()
     assert "User-agent: *\nAllow: /\n" in robots
     assert "Sitemap: https://opendata.unytics.io/sitemap.xml" in robots
+
+
+# --- Search engines and assistants: canonical links, languages, structured data, llms.txt ---------------------------
+
+def built_pages(site):
+    """{path: html} of every page of the Host the build wrote (the addresses of the sitemap)."""
+    return {"/" + f.parent.relative_to(site).as_posix().removeprefix(".") + ("/" if f.parent != site else ""): f.read_text()
+            for f in sorted(site.rglob("index.html"))}
+
+
+def json_ld(out: str) -> list[dict]:
+    """The nodes of the JSON-LD of a page (one script, one @graph)."""
+    scripts = re.findall(r'<script type="application/ld\+json">(.*?)</script>', out, re.S)
+    assert len(scripts) <= 1
+    if not scripts:
+        return []
+    import json
+    data = json.loads(scripts[0])
+    assert data["@context"] == "https://schema.org" and isinstance(data["@graph"], list)
+    return data["@graph"]
+
+
+def nodes(out: str, kind: str) -> list[dict]:
+    return [n for n in json_ld(out) if n.get("@type") == kind]
+
+
+def test_canonical_link_and_language_of_every_page(tmp_path):
+    import sitemap
+    site = tmp_path / "site"
+    build_site.build(site)
+    pages = built_pages(site)
+    assert "/" in pages and "/vision/" in pages and "/artifacts/road-accidents-2025/" in pages
+    for path, out in pages.items():
+        canonical = re.findall(r'<link rel="canonical" href="([^"]*)">', out)
+        assert canonical == [build_site.SITE_URL + path], path
+        assert canonical[0].startswith("https://") and canonical[0].endswith("/")
+        assert social(out)["og:url"] == canonical[0]
+    # The same addresses as the sitemap, final slash included
+    assert {build_site.SITE_URL + p for p in pages} == {build_site.SITE_URL + "/" + p for p in sitemap.pages(site)}
+    assert "canonical" not in (site / "404.html").read_text()
+    for aid, meta in ARTIFACTS.items():
+        out = pages[f"/artifacts/{aid}/"]
+        assert out.startswith(f'<!DOCTYPE html>\n<html lang="{meta["lang"]}" ')
+        assert social(out)["og:locale"] == {"fr": "fr_FR", "en": "en_US"}[meta["lang"]]
+        # The header and the skip link are in English: they say so on a page in another language
+        assert ('<header class="site" lang="en">' in out) == (meta["lang"] != "en")
+    assert '<html lang="fr" ' in pages["/artifacts/road-accidents-2025/"]
+    for path in ("/", "/vision/", "/sources/owid-co2/"):
+        assert pages[path].startswith('<!DOCTYPE html>\n<html lang="en" ') and social(pages[path])["og:locale"] == "en_US"
+    # On the gallery, the title and description of each card are in the language of the dashboard
+    home = pages["/"]
+    for aid, meta in ARTIFACTS.items():
+        assert f'<h3 lang="{meta["lang"]}"><a href="/artifacts/{aid}/"' in home
+
+
+FRENCH = {"de", "la", "le", "les", "des", "du", "en", "et", "au", "aux", "par", "selon", "sur", "est", "une", "un", "à"}
+ENGLISH = {"the", "of", "and", "in", "by", "since", "to", "from", "on", "is", "a", "where", "with"}
+
+
+def test_lang_of_meta_yaml_is_the_language_of_the_dashboard():
+    """meta.yaml declares the language (lang): it must be the language its title and description are written in."""
+    for aid, meta in ARTIFACTS.items():
+        words = re.findall(r"[a-zàâçéèêëîïôûùüÿœ]+", (meta["title"] + " " + meta["description"]).lower())
+        fr, en = sum(w in FRENCH for w in words), sum(w in ENGLISH for w in words)
+        assert (fr > en) == (meta["lang"] == "fr"), (aid, meta["lang"], fr, en)
+
+
+def test_structured_data_of_the_pages(tmp_path):
+    site = tmp_path / "site"
+    build_site.build(site)
+    pages = built_pages(site)
+    # Home: the WebSite of Unytics; no SearchAction (the search has no address of its own)
+    home = json_ld(pages["/"])
+    site_node, = nodes(pages["/"], "WebSite")
+    org, = nodes(pages["/"], "Organization")
+    assert site_node["url"] == build_site.SITE_URL + "/" and site_node["name"] == "Open Data Analytics"
+    assert site_node["publisher"] == {"@id": org["@id"]} and "potentialAction" not in str(home)
+    assert org["name"] == "Unytics" and org["url"] == "https://unytics.io" and org["logo"]["url"].startswith("https://")
+    datasets = {}
+    for sid, s in SOURCES.items():
+        path = f"/sources/{sid}/"
+        ds, = nodes(pages[path], "Dataset")
+        datasets[ds["@id"]] = ds
+        # The fields Google Dataset Search requires (name, description of 50 to 5000 characters) and recommends
+        assert ds["name"] == s["title"] and 50 <= len(ds["description"]) <= 5000
+        assert ds["url"] == build_site.SITE_URL + path and ds["@id"] == ds["url"] + "#dataset"
+        assert ds["license"] == s["licence_url"] and ds["license"].startswith("https://")
+        assert ds["creator"] == {"@type": "Organization", "name": s["publisher"]} and ds["isAccessibleForFree"] is True
+        assert ds["isBasedOn"] == s["homepage"]
+        files = ds["distribution"]
+        assert files[0] == {"@type": "DataDownload", "contentUrl": s["original_url"],
+                            "encodingFormat": build_site.MEDIA_TYPES[s["format"]]}
+        if s.get("mirror"):
+            assert files[1]["contentUrl"] == f"{build_site.SITE_URL}/{s['mirror']}"
+            assert files[1]["encodingFormat"] == "application/vnd.apache.parquet"
+        assert all(f["contentUrl"].startswith("https://") for f in files)
+        assert [v["name"] for v in ds["variableMeasured"]] == [str(c["name"]) for c in s["columns"]]
+        assert ds.get("temporalCoverage") == s.get("temporal_coverage")
+        assert (ds.get("spatialCoverage") or {}).get("name") == s.get("spatial_coverage")
+        crumbs, = nodes(pages[path], "BreadcrumbList")
+        assert [(i["position"], i["name"], i["item"]) for i in crumbs["itemListElement"]] == [
+            (1, "Sources", build_site.SITE_URL + "/sources/"), (2, s["title"], build_site.SITE_URL + path)]
+    assert datasets["https://opendata.unytics.io/sources/eurostat-renewables-share/#dataset"]["temporalCoverage"] == "2004/.."
+    for aid, meta in ARTIFACTS.items():
+        path = f"/artifacts/{aid}/"
+        work, = nodes(pages[path], "CreativeWork")
+        assert work["name"] == meta["title"] and work["description"] == meta["description"]
+        assert work["url"] == build_site.SITE_URL + path and work["inLanguage"] == meta["lang"]
+        assert work["image"] == f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png" and (site / path[1:] / "thumbnail.png").exists()
+        assert work["dateCreated"] == str(meta["created"])
+        if "dateModified" in work:
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", work["dateModified"])
+        org, = nodes(pages[path], "Organization")
+        assert work["publisher"] == {"@id": org["@id"]} and org["url"] == "https://unytics.io"
+        # Based on the Datasets of its sources: the very @id of their pages
+        assert [d["@id"] for d in work["isBasedOn"]] == [f"{build_site.SITE_URL}/sources/{sid}/#dataset" for sid in meta["sources"]]
+        assert all(d["@id"] in datasets for d in work["isBasedOn"])
+        crumbs, = nodes(pages[path], "BreadcrumbList")
+        assert [i["item"] for i in crumbs["itemListElement"]] == [build_site.SITE_URL + "/", build_site.SITE_URL + path]
+        assert crumbs["itemListElement"][0]["name"] == build_site.labels(meta["lang"])["gallery"]
+
+
+def test_json_ld_cannot_close_its_script():
+    out = build_site.structured_data([{"@type": "Thing", "name": "a </script><script>alert(1)</script>"}])
+    assert out.count("</script>") == 1 and "\\u003c/script>" in out
+    import json
+    assert json.loads(out[out.index(">") + 1:out.rindex("</script>")])["@graph"][0]["name"].startswith("a </script>")
+
+
+def test_llms_txt(tmp_path):
+    site = tmp_path / "site"
+    build_site.build(site)
+    text = (site / "llms.txt").read_text()
+    lines = text.splitlines()
+    # https://llmstxt.org: an H1, a blockquote, then sections of Markdown lists of links
+    assert lines[0] == "# Open Data Analytics" and lines[2].startswith("> ")
+    assert re.findall(r"^## (.+)$", text, re.M) == ["Connector (MCP)", "About", "Dashboards", "Sources", "Optional"]
+    assert f"[MCP server]({build_site.MCP_URL})" in text and f"({build_site.SITE_URL}/use-in-claude/)" in text
+    assert f"({build_site.SITE_URL}/vision/)" in text and f"({build_site.SITE_URL}/how-it-works/)" in text
+    for aid, meta in ARTIFACTS.items():
+        line, = [l for l in lines if l.startswith(f"- [{meta['title']}]({build_site.SITE_URL}/artifacts/{aid}/): ")]
+        assert len(line) < 400
+    for sid, s in SOURCES.items():
+        assert (f"- [{s['title']}]({build_site.SITE_URL}/sources/{sid}/): {s['publisher']}. "
+                f"Licence: {s['licence']} ({s['licence_url']})") in lines
+    for url in re.findall(r"\]\(([^)]+)\)", text):
+        assert url.startswith("https://"), url
+    assert "llms.txt" not in (site / "sitemap.xml").read_text()
+    assert "ChatGPT" not in text

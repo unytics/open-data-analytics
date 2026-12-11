@@ -184,7 +184,7 @@ SOURCE_REQUIRED = {
     "licence": str, "licence_url": str, "attribution": str, "update_frequency": str, "columns": list,
 }
 SOURCE_OPTIONAL = {"cors": bool, "size": str, "tags": list, "mirror": str, "mirror_sql": str,
-                   "mirror_refreshed": dt.date, "notes": str}
+                   "mirror_refreshed": dt.date, "notes": str, "temporal_coverage": str, "spatial_coverage": str}
 SOURCE_FORMATS = {"parquet", "csv", "tsv", "json", "csv.gz"}
 
 

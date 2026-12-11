@@ -13,6 +13,7 @@ licence: Licence Ouverte 2.0 (Etalab)
 licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
 attribution: "Ministère de l'Économie, prix des carburants en France (flux instantané v2), Licence Ouverte 2.0"
 update_frequency: every 10 minutes
+spatial_coverage: France
 tags: [energy, prices, france]
 columns:
   - {name: id, type: BIGINT, description: Station identifier}
