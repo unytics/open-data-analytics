@@ -9,6 +9,7 @@ gallery in it), so that another product (BI Components) can reuse it.
     vote(artifact_id, fingerprint, on=True) -> (voted, votes)       one vote per fingerprint, which can be taken back
     report(artifact_id, fingerprint, reason) -> (new, reports)      one report per fingerprint
     counts() -> {artifact_id: Counts}                               votes, reports and whether it is hidden
+    voted({artifact_id: fingerprint}) -> {artifact_id}              those this reader voted for (one batch read)
 
 Model:
 - Artifact {id, owner?, title, published_version, votes, reports, moderation};
@@ -103,6 +104,7 @@ class ArtifactStore(Protocol):
     def vote(self, artifact_id: str, fingerprint: str, on: bool = True) -> tuple[bool, int]: ...
     def report(self, artifact_id: str, fingerprint: str, reason: str) -> tuple[bool, int]: ...
     def counts(self) -> dict[str, Counts]: ...
+    def voted(self, fingerprints: dict[str, str]) -> set[str]: ...
 
 
 class Records(Protocol):
@@ -117,6 +119,7 @@ class Records(Protocol):
     def vote(self, artifact_id: str, fingerprint: str, on: bool) -> tuple[bool, int]: ...
     def report(self, artifact_id: str, fingerprint: str, reason: str) -> tuple[bool, int]: ...
     def artifacts(self) -> list[Artifact]: ...
+    def voted(self, fingerprints: dict[str, str]) -> set[str]: ...
 
 
 class Publisher(Protocol):
@@ -191,6 +194,10 @@ class MemoryRecords:
                 reports[fingerprint] = reason
             self._artifacts[artifact_id] = replace(self._artifact(artifact_id), reports=len(reports))
             return new, len(reports)
+
+    def voted(self, fingerprints: dict[str, str]) -> set[str]:
+        with self._lock:
+            return {aid for aid, fp in fingerprints.items() if fp in self._votes.get(aid, set())}
 
     def moderate(self, artifact_id: str, moderation: str) -> None:
         """What a maintainer does by hand on the database (tests)."""
@@ -278,6 +285,10 @@ class CompositeStore:
     def counts(self) -> dict[str, Counts]:
         return {a.id: Counts(max(a.votes, 0), max(a.reports, 0), is_hidden(a.reports, a.moderation, self.report_threshold))
                 for a in self.records.artifacts()}
+
+    def voted(self, fingerprints: dict[str, str]) -> set[str]:
+        """The artifacts of `fingerprints` ({artifact_id: fingerprint of the reader}) that this reader voted for."""
+        return self.records.voted(fingerprints) if fingerprints else set()
 
 
 class GitHubPublisher:

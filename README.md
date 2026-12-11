@@ -461,15 +461,18 @@ still a pull request that goes through the review.
   a checkbox only when Cloudflare asks for one) is rendered as soon as `/api/counts` answers on a page with vote
   buttons, and kept: a token is ready before any click (a challenge takes 2 to 3 s), one valid unused token at all
   times (a token serves once, a new one is asked for right after use, and one is renewed before its 300 s). The
-  Report box gets its own widget when the reader opens it. A vote is optimistic: the button and its count change at
-  the click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
-  again), or come back with a discreet note. A reload or a navigation right after the click does not lose it: the
-  POST is sent with `keepalive` (the browser finishes it after the page is gone), and the vote not yet confirmed is
-  kept in `localStorage` (`oda-vote-pending`), shown by the next page and sent again (one vote per reader on the
-  server: twice changes nothing). The CSP allows `https://challenges.cloudflare.com` (script and frame);
+  Report box gets its own widget when the reader opens it. **The server is the single source of truth**: the
+  buttons and their counts always show its last answer, `/api/counts` at load (with `mine`, the dashboards this
+  reader voted for), then the answer of the vote (`{voted, votes}`, committed by the server); the browser keeps no
+  vote state (no `localStorage`; the keys of earlier versions are removed at load), never guesses a count and never
+  sends a vote again by itself. At the click the button is busy (disabled, « … ») and the POST leaves at once with
+  the token prepared at load, with `keepalive` (the browser finishes it if the page is reloaded or left); on a
+  failure the button shows the last answer of the server again, with a short note. The CSP allows `https://challenges.cloudflare.com` (script and frame);
   `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
-  `GET /api/counts` (votes, reports and `hidden` of every published artifact; never cached by Cloudflare: the
+  `GET /api/counts` (votes, reports and `hidden` of every published artifact, and `mine`: those the caller voted for,
+  from their fingerprint, without a challenge; read from Firestore at each request, the counts and one `batchGet` of
+  the caller's vote documents at the same time, with a `Server-Timing` header; never cached by Cloudflare: the
   Worker fetches every `/api/` request with `cache: 'no-store'`, whatever the cache rules of the zone; sent to
   browsers with `Cache-Control: no-store`, which the Browser Cache TTL of the zone, 2 h, never raises), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
   takes the vote back), `POST /api/artifacts/{id}/report` (`{token, reason}`, reasons `wrong-data`, `licence`,
@@ -483,7 +486,7 @@ still a pull request that goes through the review.
 - **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, meant to be reused by BI Components:
   `save_version(id?, content) -> (id, n)`, `list_versions(id)`, `get(id, n?)`, `promote(id, n) -> pull request`,
   `mark(id, n, published|rejected, commit_sha?)`, `vote(id, fingerprint)`, `report(id, fingerprint, reason)`,
-  `counts()`. Model: an *Artifact* (id, owner?, title, published version, counters, moderation) has immutable
+  `counts()`, `voted({id: fingerprint})`. Model: an *Artifact* (id, owner?, title, published version, counters, moderation) has immutable
   *Versions* (n, content or a reference, author?, date, status draft → proposed → published | rejected, pull request,
   commit). Votes and reports belong to the artifact. One source of truth per state: drafts and proposals in the
   database, published content in Git (the version keeps its commit). `CompositeStore` puts the records in a
@@ -509,8 +512,8 @@ artifacts/{id}/reports/{fingerprint}   reason, date
   with a secret of the server (derived from the Turnstile secret key). **No address, no user agent** is stored or
   logged; the fingerprint of one artifact cannot be linked to that of another. The address is only sent to
   Cloudflare with the challenge (siteverify), as Turnstile expects.
-- **No cookie.** The browser remembers its own votes in `localStorage` (`oda-votes`), only to show the pressed state
-  of the buttons; it is never sent.
+- **No cookie**, and no vote state in the browser: which dashboards a reader voted for comes from the server
+  (`mine` of `/api/counts`, by fingerprint).
 - One vote and one report per fingerprint: the document id is the fingerprint, created with the precondition that it
   does not exist, in the same atomic commit as the counter. A rotation of the Turnstile secret key gives new
   fingerprints (readers may then vote once more).
@@ -524,8 +527,8 @@ banner) until a maintainer decides, in the Firestore console (database `opendata
 - take it down for good: `moderation: "hidden"`, then remove the dashboard from the gallery with a pull request;
 - start again from zero: delete the documents of `artifacts/<id>/reports` and set `reports` to 0.
 
-Counts are never kept by Cloudflare nor by browsers; each instance of the server keeps them 3 s, dropped at once by a
-vote or a report on that instance: a reader who reloads the page after a vote sees it.
+Counts are never kept, neither by Cloudflare, nor by browsers, nor by the server (read from Firestore at each
+request): a reader who reloads the page after a vote sees what the database holds.
 
 ## Maintainers
 

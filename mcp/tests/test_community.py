@@ -113,6 +113,9 @@ class FakeFirestore:
         path = url.split("/documents", 1)[1]
         if method == "POST" and path == ":commit":
             return self.commit(body["writes"])
+        if method == "POST" and path == ":batchGet":
+            return 200, [{"found": {"name": n, "fields": self.docs[n]}, "readTime": "t"} if n in self.docs
+                         else {"missing": n, "readTime": "t"} for n in body["documents"]]
         name = url.split("/v1/", 1)[1].split("?")[0]
         if method == "GET" and name in self.docs:
             return 200, {"name": name, "fields": self.docs[name]}
@@ -168,6 +171,22 @@ def test_firestore_votes_are_one_commit_with_a_precondition():
     assert store.save_version("x", content(1)) == ("x", 1) and store.save_version("x", content(2)) == ("x", 2)
     assert store.get("x", 2).content == content(2)
     assert isinstance(store.get("x", 1), Version)
+
+
+def test_firestore_voted_is_one_batch_get_of_the_vote_documents():
+    fake = FakeFirestore()
+    records = FirestoreRecords("p", "opendata", token=lambda: "token", transport=fake)
+    records.vote("x", "fp-x", True)
+    records.vote("z", "fp-z", True)
+    records.vote("z", "fp-z", False)
+    before = len(fake.requests)
+    assert records.voted({"x": "fp-x", "y": "fp-y", "z": "fp-z", "w": "other"}) == {"x"}
+    assert len(fake.requests) == before + 1, "one request for every artifact"
+    method, url, body = fake.requests[-1]
+    assert (method, url.rsplit("/", 1)[-1]) == ("POST", "documents:batchGet")
+    assert body["documents"][0] == "projects/p/databases/opendata/documents/artifacts/x/votes/fp-x"
+    assert body["mask"] == {"fieldPaths": ["created"]}
+    assert CompositeStore(records).voted({}) == set() and len(fake.requests) == before + 1, "nothing to read: no request"
 
 
 def test_a_missing_database_is_unavailable_not_an_empty_one():
@@ -230,34 +249,39 @@ def test_one_vote_per_reader_and_counts(community):
     assert "203.0.113.7" not in stored and "test-browser" not in stored
 
 
-def test_counts_after_a_vote_include_it(settings, monkeypatch):
-    """The counts an instance keeps in memory never hide a vote it wrote: dropped at the vote, and a read of the store
-    that the vote overtook (started before, finished after) is answered but not kept."""
-    settings = replace(settings, turnstile_secret="secret-key", community_per_minute=1000)
-    store = CompositeStore(MemoryRecords(), report_threshold=3)
-    app = create_app(settings, writer=FakeWriter(), store=store, verifier=Turnstile(), community_in_memory=True)
-    client = TestClient(app, headers={"Origin": SITE, "User-Agent": "test-browser", "CF-Connecting-IP": "203.0.113.7"})
+def test_counts_say_which_dashboards_the_caller_voted_for(community):
+    """`mine`: from the fingerprint of the caller (address and user agent), with no token; another reader has their own."""
+    client, records, turnstile = community
     url = f"/api/artifacts/{AID}/vote"
-    assert client.get("/api/counts").json()["artifacts"].get(AID, {}).get("votes", 0) == 0
+    assert client.get("/api/counts").json()["mine"] == []
     assert client.post(url, json={"token": "good"}).json() == {"voted": True, "votes": 1}
-    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 1, "the vote is in the counts at once"
+    calls = len(turnstile.calls)
+    counts = client.get("/api/counts")
+    assert counts.json()["mine"] == [AID] and counts.json()["artifacts"][AID]["votes"] == 1
+    assert len(turnstile.calls) == calls, "no challenge for a read"
+    assert counts.headers["cache-control"] == "no-store"
+    assert "store;dur=" in counts.headers["server-timing"] and "total;dur=" in counts.headers["server-timing"]
+    assert client.get("/api/counts", headers={"User-Agent": "another-browser"}).json()["mine"] == []
+    assert client.get("/api/counts", headers={"CF-Connecting-IP": "198.51.100.1"}).json()["mine"] == []
+    assert client.post(url, json={"token": "good", "vote": False}).json() == {"voted": False, "votes": 0}
+    assert client.get("/api/counts").json()["mine"] == []
+    # Only published artifacts, whatever the store holds
+    records.vote("not-published", api.fingerprint(api.fingerprint_key("secret-key"), "203.0.113.7", "test-browser", "not-published"), True)
+    body = client.get("/api/counts").json()
+    assert "not-published" not in body["mine"] and "not-published" not in body["artifacts"]
 
-    # A read of the store overtaken by a vote: its stale answer is not kept for the next reader
-    read = store.counts
-    overtaken = []
 
-    def slow_counts():
-        snapshot = read()
-        if not overtaken:
-            overtaken.append(client.post(url, json={"token": "good"}, headers={"User-Agent": "another-browser"}).json())
-        return snapshot
-
-    store.counts = slow_counts  # type: ignore[method-assign]
-    monkeypatch.setattr(api, "COUNTS_CACHE_S", -1)  # the kept counts are old: read the store again
-    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 1, "the snapshot read before the vote"
-    monkeypatch.setattr(api, "COUNTS_CACHE_S", 3600)
-    assert overtaken == [{"voted": True, "votes": 2}]
-    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 2, "the stale snapshot was not kept"
+def test_counts_are_read_from_the_store_at_each_request(community):
+    """No cache: a change the instance did not write itself (another instance, a maintainer) is in the next answer."""
+    client, records, _ = community
+    assert not hasattr(api, "COUNTS_CACHE_S")
+    assert client.get("/api/counts").json()["artifacts"].get(AID, {}).get("votes", 0) == 0
+    records.vote(AID, "written-by-another-instance", True)
+    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 1, "seen at once"
+    records.vote(AID, "written-by-another-instance", False)
+    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 0
+    records.moderate(AID, "hidden")
+    assert client.get("/api/counts").json()["artifacts"][AID]["hidden"] is True
 
 
 def test_reports_hide_the_artifact_in_counts(community):
@@ -269,7 +293,6 @@ def test_reports_hide_the_artifact_in_counts(community):
         assert response.status_code == 200 and response.json()["reports"] == i + 1
     assert client.get("/api/counts").json()["artifacts"][AID]["hidden"] is True
     records.moderate(AID, "kept")
-    client.post(f"/api/artifacts/{AID}/vote", json={"token": "good"})  # any write refreshes the counts of the instance
     assert client.get("/api/counts").json()["artifacts"][AID]["hidden"] is False
 
 

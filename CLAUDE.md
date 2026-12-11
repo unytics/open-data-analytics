@@ -43,7 +43,8 @@ Rules:
 - Community (votes, sorting, reports): `mcp/oda_mcp/api.py` (/api/, Turnstile checked on every POST, fingerprints
   only: never an address or a user agent stored or logged, no cookie), `mcp/oda_mcp/store.py` (ArtifactStore, neutral
   names), `firestore.py`. The site writes its controls only with ODA_TURNSTILE_SITE_KEY and shows them only once
-  /api/counts answers. Check: `node scripts/check_community.mjs` on a site built with a test key (ci.yml).
+  /api/counts answers. The server is the single source of truth of votes: no vote state in the browser, no cache
+  of counts on the server; the page shows /api/counts (with `mine`) at load, then the answer of each POST. Check: `node scripts/check_community.mjs` on a site built with a test key (ci.yml).
 - `main` is protected: work on a branch, open a pull request; the required check is the `ci` job.
 - Dashboard pull requests (label `artifact`, opened by `save_artifact`) are reviewed and merged automatically, by a
   daily scheduled run of the skill `.claude/skills/review-dashboard-prs/SKILL.md`: facts (`ci`, preview thumbnail,
