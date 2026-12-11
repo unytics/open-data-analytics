@@ -13,13 +13,14 @@ SOURCES_DIR = ROOT / "sources"
 ARTIFACTS_DIR = ROOT / "artifacts"
 DATA_DIR = ROOT / "data"
 
-# The one version of BI Components that artifacts may load, and that the MCP server (mcp/) tells models to write.
-# Bump it with `python scripts/bump_bi_components.py <version>`: this constant, the script and stylesheet lines of
-# every artifact and scripts/bi-components.tags.json (from the npm package) change together.
-BI_COMPONENTS_VERSION = "1.13.0"
+# The one version of BI Components of the gallery: the Host of the site (bi-components-host.js, which gives each
+# sandboxed frame the bi-components.js of the same folder), the downloadable pages, and the script line the MCP server
+# (mcp/) tells models to write. Artifacts are fragments (artifacts/<id>/dashboard.html) that name no version.
+# Bump it with `python scripts/bump_bi_components.py <version>`.
+BI_COMPONENTS_VERSION = "1.14.0"
 BI_COMPONENTS_BASE = f"https://cdn.jsdelivr.net/npm/bi-components@{BI_COMPONENTS_VERSION}/dist/"
 BI_COMPONENTS_SCRIPT = BI_COMPONENTS_BASE + "bi-components.js"
-BI_COMPONENTS_CSS = BI_COMPONENTS_BASE + "layout.css"
+BI_COMPONENTS_HOST = BI_COMPONENTS_BASE + "bi-components-host.js"
 
 SITE_URL = "https://opendata.unytics.io"
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -36,17 +37,17 @@ def load_sources() -> dict[str, dict]:
     return {p.stem: load_yaml(p) for p in sorted(SOURCES_DIR.glob("*.yaml"))}
 
 
-def artifact_dirs() -> list[Path]:
-    return sorted(p for p in ARTIFACTS_DIR.iterdir() if p.is_dir()) if ARTIFACTS_DIR.exists() else []
+def artifact_dirs(root: Path = ARTIFACTS_DIR) -> list[Path]:
+    return sorted(p for p in root.iterdir() if p.is_dir()) if root.exists() else []
 
 
-def load_artifacts() -> dict[str, dict]:
+def load_artifacts(root: Path = ARTIFACTS_DIR) -> dict[str, dict]:
     """All artifacts, by id (the folder name), with their meta.yaml."""
-    return {d.name: load_yaml(d / "meta.yaml") for d in artifact_dirs() if (d / "meta.yaml").exists()}
+    return {d.name: load_yaml(d / "meta.yaml") for d in artifact_dirs(root) if (d / "meta.yaml").exists()}
 
 
 def mirror_url_from_artifact(source_id: str) -> str:
-    """How an artifact page (artifacts/<id>/index.html) addresses the mirror of a source."""
+    """How an artifact (artifacts/<id>/dashboard.html, shown at /artifacts/<id>/) addresses the mirror of a source."""
     return f"../../data/{source_id}.parquet"
 
 

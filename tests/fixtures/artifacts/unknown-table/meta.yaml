@@ -1,0 +1,7 @@
+id: unknown-table
+title: "Fixture unknown-table"
+description: >-
+  A fixture of the tests (tests/render.test.mjs, tests/sandbox.test.mjs), never published.
+lang: en
+sources: [owid-co2]
+created: 2026-12-11

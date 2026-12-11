@@ -2,9 +2,10 @@
 
 Dashboards and sources are welcome as pull requests.
 
-- **A dashboard** is a folder `artifacts/<id>/` with `index.html`, `meta.yaml` and `thumbnail.png`. Follow
-  "Add an artifact" in the [README](README.md#add-an-artifact): HTML and BI Components tags only, one script
-  (BI Components 1.13.0 from jsDelivr), data only from the sources of the catalog, explicit `format=`.
+- **A dashboard** is a folder `artifacts/<id>/` with `dashboard.html` (a fragment: the content, no `<html>`,
+  `<head>` or script file), `meta.yaml` and `thumbnail.png`. Follow "Add an artifact" in the
+  [README](README.md#add-an-artifact): the site shows it in a sandboxed frame, so any HTML and inline script is fine;
+  data only from the sources of the catalog, explicit `format=`, safe SQL in the measures.
 - **A source** is a file `sources/<id>.yaml`, plus `data/<id>.parquet` when the original is large or not
   readable by browsers. Only open data with a licence that allows reuse; give the exact attribution.
 - **Before opening the pull request**, run `python scripts/validate.py`, `python -m pytest -q`,

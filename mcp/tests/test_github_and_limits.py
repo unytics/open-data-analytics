@@ -37,7 +37,7 @@ class Recorder(GitHubWriter):
 
 def test_a_branch_one_commit_and_a_pull_request_never_a_merge():
     writer = Recorder()
-    writer.create_branch_with_files("artifact/x-1234567", "main", {"artifacts/x/index.html": "<p>"}, "Add x")
+    writer.create_branch_with_files("artifact/x-1234567", "main", {"artifacts/x/dashboard.html": "<p>"}, "Add x")
     pr = writer.open_pull_request("artifact/x-1234567", "main", "Add dashboard: x", "body", ["artifact"])
     assert pr["number"] == 7
     paths = [(m, p) for m, p, _ in writer.requests]

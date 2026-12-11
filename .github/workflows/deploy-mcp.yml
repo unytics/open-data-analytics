@@ -21,7 +21,6 @@ on:
       - 'artifacts/**'
       - 'scripts/catalog.py'
       - 'scripts/validate.py'
-      - 'scripts/bi-components.tags.json'
       - 'cloudflare/**'
       - '.github/workflows/deploy-mcp.yml'
   workflow_dispatch:

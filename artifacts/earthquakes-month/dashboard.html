@@ -1,19 +1,10 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Earthquakes of the past 30 days</title>
-<script src="https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js" defer></script>
 <style>
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-</head>
-<body>
 <h1>Most catalogued earthquakes are American: a detection bias</h1>
 <p class="lede">Every seismic event recorded by the USGS over the past 30 days. Dense networks in Alaska, California or Texas record micro-earthquakes that the rest of the world does not see: from magnitude 4.5, the map changes.</p>
-<p class="note">Live data: the feed is read again on every visit and updated every minute. <inline-value table="quakes" measure="count(*) filter (where region in ('Alaska', 'CA', 'California')) / count(*)" format="pct"></inline-value> of the events are in Alaska or California.</p>
+<p class="note">Live data: the feed is read again on every visit and updated every minute. <inline-value table="quakes" measure="count(case when region in ('Alaska', 'CA', 'California') then 1 end) / count(*)" format="pct"></inline-value> of the events are in Alaska or California.</p>
 
 <source-table name="quakes" format="csv" url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.csv" date-column="day"
   columns="time, epoch_ms(epoch_ms(time))::date as day, mag, depth, place, type, net, coalesce(nullif(trim(regexp_extract(place, ',\s*([^,]+)$', 1)), ''), place) as region, case when mag >= 4.5 then 'Strong (4.5 and above)' else 'Weak' end as class">
@@ -22,9 +13,9 @@
 <value-filter dimension="class" type="segmented" choices="Strong (4.5 and above), Weak" label="Magnitude"></value-filter>
 <bi-row>
   <score-card title="Events" table="quakes" measure="count(*)" format="int"></score-card>
-  <score-card title="Magnitude 4.5 and above" table="quakes" measure="count(*) filter (where mag >= 4.5)" format="int"></score-card>
+  <score-card title="Magnitude 4.5 and above" table="quakes" measure="count(case when mag >= 4.5 then 1 end)" format="int"></score-card>
   <score-card title="Highest magnitude" table="quakes" measure="max(mag)" format="dec"></score-card>
-  <score-card title="Share in Alaska and California" table="quakes" measure="count(*) filter (where region in ('Alaska', 'CA', 'California')) / count(*)" format="pct"></score-card>
+  <score-card title="Share in Alaska and California" table="quakes" measure="count(case when region in ('Alaska', 'CA', 'California') then 1 end) / count(*)" format="pct"></score-card>
 </bi-row>
 <bi-row>
   <bar-chart title="Most active regions" table="quakes" measure="count(*) as Earthquakes" by="region" horizontal limit="12" sort-by="Earthquakes desc" format="int"></bar-chart>
@@ -32,5 +23,3 @@
 </bi-row>
 <line-chart title="Events per day" table="quakes" measure="count(*) as Earthquakes" time="day" height="240px"></line-chart>
 <data-table title="The strongest" table="quakes" by="place" measure="max(mag) as Magnitude, max(depth) as Depth, min(time) as Time" sort-by="Magnitude desc" limit="15" format="Magnitude:dec, Depth:int"></data-table>
-</body>
-</html>

@@ -1,0 +1,16 @@
+<h1>What a script of an artifact can do</h1>
+<source-table name="co2" format="parquet" url="../../data/owid-co2.parquet"></source-table>
+<score-card title="Rows" table="co2" measure="count(*)" format="int"></score-card>
+<pre id="probe">running</pre>
+<script>
+(async () => {
+  const result = { inline: true };
+  try { await fetch('https://example.org/'); result.fetch = 'allowed'; } catch (error) { result.fetch = 'blocked'; }
+  try { await fetch('/data/owid-co2.parquet'); result.fetchSite = 'allowed'; } catch (error) { result.fetchSite = 'blocked'; }
+  try { result.parent = typeof window.parent.document.title === 'string' ? 'allowed' : 'blocked'; } catch (error) { result.parent = 'blocked'; }
+  try { result.top = window.top.location.href ? 'allowed' : 'blocked'; } catch (error) { result.top = 'blocked'; }
+  try { localStorage.setItem('x', '1'); result.storage = 'allowed'; } catch (error) { result.storage = 'blocked'; }
+  try { document.cookie = 'a=1'; result.cookie = document.cookie ? 'allowed' : 'blocked'; } catch (error) { result.cookie = 'blocked'; }
+  document.getElementById('probe').textContent = JSON.stringify(result);
+})();
+</script>

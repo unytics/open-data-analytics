@@ -1,4 +1,5 @@
-"""Tests of the site build: the policy and the footer injected in every artifact."""
+"""Tests of the site build: one Host on every page, its policy, the page of each artifact (title, attributions, text,
+link to download) and the page to download."""
 
 import re
 import sys
@@ -6,53 +7,90 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import build_site  # noqa: E402
-from catalog import load_artifacts, load_sources  # noqa: E402
+from catalog import BI_COMPONENTS_HOST, BI_COMPONENTS_SCRIPT, BI_COMPONENTS_VERSION, load_artifacts, load_sources  # noqa: E402
 
 SOURCES = load_sources()
 ARTIFACTS = load_artifacts()
+CSP = build_site.site_csp(SOURCES)
 
 
-def test_every_artifact_gets_csp_first_and_footer():
+def directive(name: str) -> list[str]:
+    return next(d for d in CSP.split("; ") if d.startswith(name + " ")).split()[1:]
+
+
+def test_every_artifact_page_is_the_host_with_its_attributions():
     for aid, meta in ARTIFACTS.items():
-        out = build_site.build_artifact(aid, meta, SOURCES)
+        out = build_site.artifact_page(aid, meta, SOURCES, CSP)
         head = out[out.index("<head>"):]
         first = re.search(r"<(?!head)[a-z]+[^>]*>", head).group(0)
         assert first.startswith('<meta http-equiv="Content-Security-Policy"'), (aid, first)
         assert out.count("Content-Security-Policy") == 1
+        assert '<script type="module" src="/assets/host.js"></script>' in out
+        assert f'data-oda-artifact="{aid}"' in out and f'lang="{meta["lang"]}"' in out
+        assert f'<title>{build_site.E(meta["title"])}: Open Data Analytics</title>' in out
+        assert 'id="oda-stage"' in out and 'id="oda-main"' in out and 'id="oda-after"' in out
+        assert f'href="/artifacts/{aid}/{aid}.html" download="{aid}.html"' in out
         footer = out[out.index('<footer class="oda-footer"'):]
-        assert footer.index("</footer>") < footer.index("</body>")
         for sid in meta["sources"]:
             assert SOURCES[sid]["attribution"].replace("'", "&#x27;") in footer, (aid, sid)
             assert SOURCES[sid]["licence_url"] in footer
+        # The text of the fragment, outside the frame, for search engines and Pagefind; never its SQL
+        assert 'class="oda-text"' in out and "<source-table" not in out and "select " not in out.lower()
 
 
-def test_csp_allows_only_the_hosts_the_page_reads():
-    meta = ARTIFACTS["earthquakes-month"]
-    page = (build_site.ARTIFACTS_DIR / "earthquakes-month" / "index.html").read_text()
-    csp = build_site.artifact_csp(meta, SOURCES, page)
-    connect = next(d for d in csp.split("; ") if d.startswith("connect-src"))
-    assert connect.split()[1:] == ["'self'", "https://cdn.jsdelivr.net", "https://extensions.duckdb.org",
-                                   "https://earthquake.usgs.gov"]
-    assert "unsafe-eval" not in csp.replace("wasm-unsafe-eval", "")
-    # 'self' for assets/theme.js only: the validator refuses any other script, and inline ones
-    assert "script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'" in csp
-    assert "'unsafe-inline'" not in next(d for d in csp.split("; ") if d.startswith("script-src"))
+def test_the_text_of_a_fragment():
+    text = build_site.fragment_text('<style>h1{}</style><h1>A <b>finding</b></h1><source-view name="v">select 1</source-view>'
+                                    '<p>Lede</p><score-card title="Rows" measure="count(*)"></score-card><script>x()</script>')
+    assert text == "<h2>A finding</h2>\n<p>Lede</p>\n<ul><li>Rows</li></ul>"
 
 
-def test_mirrored_page_connects_to_self_only():
+def test_one_policy_for_the_host_and_its_frames():
+    connect = directive("connect-src")
+    assert connect[:4] == ["'self'", "https://cdn.jsdelivr.net", "https://extensions.duckdb.org", "https://plausible.io"]
+    assert "https://earthquake.usgs.gov" in connect  # every original of the catalog: the Host may show any artifact
+    assert "unsafe-eval" not in CSP.replace("wasm-unsafe-eval", "")
+    # 'unsafe-inline' for the frames of embedDashboard (srcdoc inherits the policy; the scripts of an artifact are inline)
+    assert directive("script-src") == ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net", "https://plausible.io", "'wasm-unsafe-eval'"]
+    assert "base-uri 'none'" in CSP and "form-action 'none'" in CSP
+
+
+def test_the_download_page_is_a_page_of_its_own():
+    out = build_site.download_page("co2-emissions-world", ARTIFACTS["co2-emissions-world"], SOURCES)
+    assert out.startswith("<!DOCTYPE html>\n<html lang=\"en\">")
+    assert f'<script src="{BI_COMPONENTS_SCRIPT}" defer></script>' in out.split("</head>")[0]
+    assert '"https://opendata.unytics.io/data/owid-co2.parquet"' in out and "../../data/" not in out
+    assert SOURCES["owid-co2"]["licence_url"] in out
+    assert "plausible" not in out and "host.js" not in out
+
+
+def test_analytics_on_the_published_site_only(tmp_path, monkeypatch):
+    monkeypatch.delenv("ODA_ANALYTICS", raising=False)
     meta = ARTIFACTS["co2-emissions-world"]
-    page = (build_site.ARTIFACTS_DIR / "co2-emissions-world" / "index.html").read_text()
-    csp = build_site.artifact_csp(meta, SOURCES, page)
-    assert "owid" not in csp
+    assert "plausible.io/js/script.js" not in build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
+    monkeypatch.setenv("ODA_ANALYTICS", "1")
+    page = build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
+    assert '<script defer data-domain="unytics.io" src="https://plausible.io/js/script.js"></script>' in page.split("</head>")[0]
+
+
+def test_the_footer_of_the_site():
+    for lang, made in (("en", "Made with BI Components"), ("fr", "Fait avec BI Components")):
+        out = build_site.layout("t", "<p>x</p>", csp=CSP, lang=lang)
+        footer = out[out.index('<footer class="site"'):]
+        assert '<a href="https://unytics.io">© ' in footer and " Unytics</a>" in footer
+        assert f'<a href="https://unytics.io/bi-components/">{made} {BI_COMPONENTS_VERSION}</a>' in footer
+        assert build_site.REPO_URL in footer
 
 
 def test_build_writes_the_site(tmp_path):
     build_site.build(tmp_path / "site")
     site = tmp_path / "site"
     assert (site / "index.html").exists() and (site / "catalog.json").exists()
+    assert BI_COMPONENTS_HOST in (site / "assets" / "host.js").read_text()
     for aid in ARTIFACTS:
-        assert (site / "artifacts" / aid / "index.html").exists()
-        assert f"artifacts/{aid}/" in (site / "index.html").read_text()
+        folder = site / "artifacts" / aid
+        assert (folder / "index.html").exists() and (folder / f"{aid}.html").exists()
+        assert (folder / "dashboard.html").read_text() == (build_site.ARTIFACTS_DIR / aid / "dashboard.html").read_text()
+        assert f'href="/artifacts/{aid}/"' in (site / "index.html").read_text()
     for sid, s in SOURCES.items():
         assert (site / "sources" / sid / "index.html").exists()
         if s.get("mirror"):

@@ -8,5 +8,5 @@ sqlglot==30.40.0
 # The Python package of BI Components: answer_batch, validate_spec, compile_sql, views (check_view),
 # validate_dashboard and the reference of the tags. Same exact version as BI_COMPONENTS_VERSION (scripts/catalog.py):
 # scripts/bump_bi_components.py reminds it.
-bi-components[yaml,sqlglot]==1.13.0
+bi-components[yaml,sqlglot]==1.14.0
 pytest==9.1.1

@@ -20,7 +20,6 @@ import validate  # noqa: E402  (scripts/validate.py)
 
 BI_COMPONENTS_VERSION = catalog.BI_COMPONENTS_VERSION
 BI_COMPONENTS_SCRIPT = catalog.BI_COMPONENTS_SCRIPT
-BI_COMPONENTS_CSS = catalog.BI_COMPONENTS_CSS
 ID_RE = catalog.ID_RE
 table_name = catalog.table_name
 
@@ -36,10 +35,6 @@ class Repository:
     @cached_property
     def artifacts(self) -> dict[str, dict]:
         return catalog.load_artifacts()
-
-    @cached_property
-    def tags(self) -> dict[str, set[str]]:
-        return validate.bi_tags()
 
     @cached_property
     def tables(self) -> dict[str, str]:
@@ -83,8 +78,8 @@ class Repository:
         return [(sid, self.sources[sid]) for _, sid in sorted(scored)[:limit]]
 
 
-def check_artifact(aid: str, meta: dict, html: str, sources: dict[str, dict], tags: dict[str, set[str]]) -> list[str]:
-    return validate.check_artifact(aid, meta, html, sources, tags)
+def check_artifact(aid: str, meta: dict, html: str, sources: dict[str, dict]) -> list[str]:
+    return validate.check_artifact(aid, meta, html, sources)
 
 
 def check_source(sid: str, source: dict) -> list[str]:

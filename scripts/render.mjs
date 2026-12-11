@@ -1,31 +1,42 @@
 // Render every artifact of the built site (_site/) in Chromium, check it, and capture its thumbnail.
 //
-//   node scripts/render.mjs [--site _site] [--only <id>,<id>] [--no-fail] [--timeout 90] [--retries 1]
+//   node scripts/render.mjs [--site _site] [--only <id>,<id>] [--no-fail] [--timeout 90] [--retries 1] [--no-download]
 //
-// For each artifact, served from a local server with the Content-Security-Policy of the build, it fails when:
-// - the page, or a worker (DuckDB), logs an error to the console, or throws (CSP violations are errors);
-// - a component ends in state "error" or "empty", or is still loading after --timeout seconds;
+// Each artifact is shown as the reader sees it: the page /artifacts/<id>/ of the site, whose Host (assets/host.js)
+// puts the fragment in the sandboxed frame of embedDashboard and answers its queries with DuckDB-WASM. It fails when:
+// - a component of the frame ends in state "error" or "empty", or is still loading after --timeout seconds: the
+//   message gives its tag, its title and the exact text of its error (a query refused by validateTableSpec, a table
+//   the artifact does not declare, a file that cannot be read...);
+// - the Host reports a problem (window.odaHost.problems): a <source-table> that cannot be loaded, a query refused,
+//   a script of the artifact that throws;
+// - any frame of the page (the page, the frames of embedDashboard) or a worker (DuckDB) logs an error to the console,
+//   or throws; a request fails (CSP violations are console errors);
 // - a <score-card> shows no figure;
-// - light and dark (scripts/theme_check.mjs): rendered a second time in a browser that prefers dark, the page must be
-//   light (its background and its first card), then dark after a click on the light/dark button, and the choice must
-//   hold when the page is loaded again.
-// Then it captures 1200x750, reduced to 600x375, into artifacts/<id>/thumbnail.png and _site/artifacts/<id>/.
+// - light and dark (scripts/theme_check.mjs): rendered a second time in a browser that prefers dark, the page and the
+//   components of the frame must be light, then dark after a click on the light/dark button, and the choice must hold
+//   when the page is loaded again;
+// - the page to download (/artifacts/<id>/<id>.html, a page of its own) shows an error (--no-download skips it).
+// Then it captures the frame at 1200 px wide, reduced to 600x375, into artifacts/<id>/thumbnail.png (when the artifact
+// is one of the repository) and _site/artifacts/<id>/.
+// The failures are also written as Markdown to $GITHUB_STEP_SUMMARY, when it is set (GitHub Actions).
 // --no-fail (deploy): report the failures but exit 0 and keep the previous thumbnail of a failing artifact, so
 // that an outage of one upstream source does not block the publication of the gallery.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, appendFile, access } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { THEME_CHECK, checkThemeSwitch, themeProblems } from './theme_check.mjs';
+import { checkThemeSwitch, dashboardFrame, seeTheme, themeProblems } from './theme_check.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SITE_URL = 'https://opendata.unytics.io';
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const SITE = resolve(ROOT, opt('--site', '_site'));
 const ONLY = opt('--only', '') ? opt('--only').split(',') : null;
 const NO_FAIL = args.includes('--no-fail');
+const DOWNLOAD = !args.includes('--no-download');
 const TIMEOUT = Number(opt('--timeout', '90')) * 1000;
 const RETRIES = Number(opt('--retries', '1')); // live sources: one more try on a network hiccup
 const MAX_THUMB = 300_000;
@@ -33,13 +44,18 @@ const MAX_THUMB = 300_000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json',
   '.png': 'image/png', '.parquet': 'application/octet-stream', '.wasm': 'application/wasm', '.svg': 'image/svg+xml' };
 
+async function fileFor(dir, urlPath) {
+  const path = decodeURIComponent(urlPath);
+  if (path.includes('..')) throw new Error('bad path');
+  let file = join(dir, path);
+  if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
+  return file;
+}
+
 function serve(dir) {
   const server = createServer(async (req, res) => {
     try {
-      let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-      if (path.includes('..')) throw new Error('bad path');
-      let file = join(dir, path);
-      if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
+      const file = await fileFor(dir, new URL(req.url, 'http://x').pathname);
       const body = await readFile(file);
       // Like GitHub Pages: CORS open on every file.
       res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'access-control-allow-origin': '*' });
@@ -53,7 +69,7 @@ function serve(dir) {
 }
 
 async function shrink(browser, png) {
-  // Reduce the capture by half with the browser's own high-quality scaling.
+  // Reduce the capture with the browser's own high-quality scaling.
   const page = await browser.newPage({ viewport: { width: 600, height: 375 } });
   const dataUrl = await page.evaluate(async b64 => {
     const img = new Image();
@@ -70,52 +86,147 @@ async function shrink(browser, png) {
   return Buffer.from(dataUrl.split(',')[1], 'base64');
 }
 
-async function renderOne(browser, base, id, colorScheme = 'light') {
-  const problems = [];
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 750 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'Europe/Paris', colorScheme });
-  const page = await ctx.newPage();
-  const onConsole = where => msg => { if (msg.type() === 'error') problems.push(`console error${where}: ${msg.text().slice(0, 400)}`); };
-  page.on('console', onConsole(''));
-  page.on('worker', w => { if (typeof w.on === 'function') { try { w.on('console', onConsole(' (worker)')); } catch {} } });
-  page.on('pageerror', e => problems.push(`uncaught: ${e.message.slice(0, 400)}`));
-  page.on('requestfailed', r => { const f = r.failure()?.errorText || ''; if (!/ERR_ABORTED/.test(f)) problems.push(`request failed: ${r.url().slice(0, 160)} ${f}`); });
-  const t0 = Date.now();
-  await page.goto(`${base}/artifacts/${id}/`, { waitUntil: 'domcontentloaded' });
+// The components of a document: [tag, title, state, text of its error]
+const COMPONENTS = () => [...document.querySelectorAll('[data-state]')].map((e) => {
+  const root = e.shadowRoot || e;
+  const error = root.querySelector('.bic-error, [role="alert"], .problem');
+  return [e.tagName.toLowerCase(), e.getAttribute('title') || e.getAttribute('label') || e.getAttribute('dimension') || '',
+    e.dataset.state, (error?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 500)];
+});
+const SCORE_CARDS = () => [...document.querySelectorAll('score-card')].map(e => [e.getAttribute('title') || '', ((e.shadowRoot || e).textContent || '').replace(/\s+/g, ' ').trim()]);
+
+// Audience measurement (Plausible, written by the deploy build only) is never sent from a test: answered empty here
+const quiet = (ctx) => ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
+
+// Listens to the page, its frames and its workers: console errors, uncaught errors, failed requests
+function listen(page, problems) {
+  const where = (msg) => {
+    const url = msg.location?.()?.url || '';
+    return url === 'about:srcdoc' ? ' in the frame of the artifact' : url.startsWith('blob:') ? ' in a worker' : '';
+  };
+  page.on('console', (msg) => {
+    // The Host's own reports are read from window.odaHost.problems, with their kind
+    if (msg.type() === 'error' && !msg.text().startsWith('[open-data-analytics]')) problems.push(`console error${where(msg)}: ${msg.text().slice(0, 500)}`);
+  });
+  page.on('worker', (w) => { try { w.on('console', (msg) => { if (msg.type() === 'error') problems.push(`console error in a worker: ${msg.text().slice(0, 500)}`); }); } catch { /* older Playwright */ } });
+  page.on('pageerror', (e) => problems.push(`uncaught: ${e.message.slice(0, 500)}`));
+  page.on('requestfailed', (r) => { const f = r.failure()?.errorText || ''; if (!/ERR_ABORTED/.test(f)) problems.push(`request failed: ${r.url().slice(0, 160)} ${f}`); });
+}
+
+// Waits until every component of `frame()` is settled; gives what it saw
+async function settle(page, frame, t0) {
   let states = [];
+  let target = null;
   while (Date.now() - t0 < TIMEOUT) {
-    states = await page.evaluate(() => [...document.querySelectorAll('[data-state]')].map(e => [e.tagName.toLowerCase(), e.getAttribute('title') || '', e.dataset.state]));
-    if (states.length && states.every(([, , s]) => s !== 'loading' && s !== 'waiting')) break;
+    target = await frame();
+    if (target) {
+      try { states = await target.evaluate(COMPONENTS); } catch { states = []; }
+      if (states.length && states.every(([, , s]) => s !== 'loading' && s !== 'waiting')) break;
+    }
     await page.waitForTimeout(250);
   }
-  const ms = Date.now() - t0;
-  if (!states.length) problems.push('no component rendered (did the library load?)');
-  for (const [tag, title, s] of states) {
+  return { states, target };
+}
+
+function componentProblems(states, cards) {
+  const problems = [];
+  if (!states.length) problems.push('no component rendered (did the frame of the artifact load?)');
+  for (const [tag, title, s, error] of states) {
     if (s === 'loading' || s === 'waiting') problems.push(`<${tag}> "${title}" still ${s} after ${TIMEOUT / 1000}s`);
-    if (s === 'error' || s === 'empty') problems.push(`<${tag}> "${title}" ended in state ${s}`);
+    if (s === 'error' || s === 'empty') problems.push(`<${tag}> "${title}" ended in state ${s}${error ? `: ${error}` : ''}`);
   }
-  const cards = await page.evaluate(() => [...document.querySelectorAll('score-card')].map(e => [e.getAttribute('title') || '', ((e.shadowRoot || e).textContent || '').replace(/\s+/g, ' ').trim()]));
   for (const [title, text] of cards) {
     const value = text.replace(title, '');
     if (!/\d/.test(value)) problems.push(`<score-card> "${title}" shows no figure: "${text.slice(0, 80)}"`);
   }
+  return problems;
+}
+
+async function hostProblems(page) {
+  const seen = await page.evaluate(() => (window.odaHost ? window.odaHost.problems.map((p) => `${p.kind}: ${p.message}`) : null)).catch(() => null);
+  return seen === null ? ['the Host of the site did not start (window.odaHost is missing)'] : seen.map((p) => `Host: ${p}`);
+}
+
+async function renderOne(browser, base, id, colorScheme = 'light') {
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 750 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'Europe/Paris', colorScheme });
+  await quiet(ctx);
+  const page = await ctx.newPage();
+  listen(page, problems);
+  const t0 = Date.now();
+  await page.goto(`${base}/artifacts/${id}/`, { waitUntil: 'domcontentloaded' });
+  const { states, target } = await settle(page, () => dashboardFrame(page), t0);
+  const ms = Date.now() - t0;
+  const cards = target ? await target.evaluate(SCORE_CARDS).catch(() => []) : [];
+  problems.push(...componentProblems(states, cards));
+  await page.waitForTimeout(300);  // an error reported just after the last answer
+  problems.push(...await hostProblems(page));
   if (colorScheme === 'light') {
-    problems.push(...themeProblems(await page.evaluate(THEME_CHECK), 'light'));
+    problems.push(...themeProblems(await seeTheme(page), 'light'));
   } else {
     problems.push(...await checkThemeSwitch(page, undefined, id));
     // The choice holds on the next visit (check_site.mjs checks it across the pages of the gallery)
-    await page.reload({ waitUntil: 'load' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await settle(page, () => dashboardFrame(page), Date.now());
     await page.waitForTimeout(500);
-    const again = await page.evaluate(THEME_CHECK);
+    const again = await seeTheme(page);
     if (again.theme !== 'dark') problems.push(`the choice of dark is lost on reload (data-theme="${again.theme}")`);
     problems.push(...themeProblems(again, 'dark', 'after a reload'));
   }
   let thumb = null;
   if (!problems.length && colorScheme === 'light') {
     await page.waitForTimeout(1500); // let the charts finish their animation
-    thumb = await shrink(browser, await page.screenshot({ type: 'png' }));
+    const box = await page.locator('#oda-stage').boundingBox();
+    const width = Math.min(1200, Math.round(box.width));
+    const clip = { x: Math.round(box.x), y: Math.round(box.y), width, height: Math.round(width * 375 / 600) };
+    thumb = await shrink(browser, await page.screenshot({ type: 'png', fullPage: true, clip }));
   }
   await ctx.close();
   return { id, ms, components: states.length, problems, thumb };
+}
+
+// The page to download: a page of its own (bi-components.js, DuckDB-WASM in the page). Its mirrors are read from
+// https://opendata.unytics.io/data/, served here from the built site.
+async function renderDownload(browser, base, id) {
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 750 }, locale: 'en-US', timezoneId: 'Europe/Paris' });
+  await ctx.route(`${SITE_URL}/**`, async (route) => {
+    try {
+      const file = await fileFor(SITE, new URL(route.request().url()).pathname);
+      await route.fulfill({ status: 200, body: await readFile(file), headers: { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'access-control-allow-origin': '*' } });
+    } catch { await route.fulfill({ status: 404, body: 'not found' }); }
+  });
+  await quiet(ctx);
+  const page = await ctx.newPage();
+  listen(page, problems);
+  const t0 = Date.now();
+  await page.goto(`${base}/artifacts/${id}/${id}.html`, { waitUntil: 'domcontentloaded' });
+  const { states, target } = await settle(page, async () => page.mainFrame(), t0);
+  problems.push(...componentProblems(states, target ? await target.evaluate(SCORE_CARDS).catch(() => []) : []));
+  await ctx.close();
+  return problems.map((p) => `page to download: ${p}`);
+}
+
+async function withRetries(label, run, failed) {
+  let result = await run();
+  for (let attempt = 1; failed(result) && attempt <= RETRIES; attempt++) {
+    console.log(`retry ${label}`);
+    result = await run();
+  }
+  return result;
+}
+
+async function summary(results) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  const failed = results.filter((r) => r.problems.length);
+  const lines = [`### Rendering of the artifacts: ${results.length - failed.length}/${results.length} without error`, ''];
+  for (const r of failed) {
+    lines.push(`<details open><summary><b>${r.id}</b>: ${r.problems.length} problem(s)</summary>`, '');
+    for (const p of r.problems) lines.push(`- ${p.replace(/[<>]/g, (c) => (c === '<' ? '&lt;' : '&gt;'))}`);
+    lines.push('', '</details>', '');
+  }
+  if (failed.length && NO_FAIL) lines.push('_--no-fail: the committed thumbnails of these artifacts were kept._', '');
+  await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
 }
 
 const artifacts = (await readdir(join(SITE, 'artifacts'), { withFileTypes: true }))
@@ -126,30 +237,27 @@ const server = await serve(SITE);
 const base = `http://127.0.0.1:${server.address().port}`;
 const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
 const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: '127.0.0.1,localhost' } } : {});
-let failed = 0;
+const results = [];
 for (const id of artifacts) {
-  let r = await renderOne(browser, base, id);
-  for (let attempt = 1; r.problems.length && attempt <= RETRIES; attempt++) {
-    console.log(`retry ${id}: ${r.problems[0]}`);
-    r = await renderOne(browser, base, id);
-  }
+  const r = await withRetries(id, () => renderOne(browser, base, id), (x) => x.problems.length);
   if (!r.problems.length) {
     // In a browser that prefers dark: light by default, dark after the switch, page and components together
-    let dark = await renderOne(browser, base, id, 'dark');
-    for (let attempt = 1; dark.problems.length && attempt <= RETRIES; attempt++) {
-      console.log(`retry ${id} (browser in dark mode): ${dark.problems[0]}`);
-      dark = await renderOne(browser, base, id, 'dark');
-    }
+    const dark = await withRetries(`${id} (browser in dark mode)`, () => renderOne(browser, base, id, 'dark'), (x) => x.problems.length);
     r.problems.push(...dark.problems.map((p) => `browser in dark mode: ${p}`));
   }
+  if (!r.problems.length && DOWNLOAD) {
+    r.problems.push(...await withRetries(`${id} (page to download)`, () => renderDownload(browser, base, id), (x) => x.length));
+  }
+  results.push(r);
   if (r.problems.length) {
-    failed++;
     console.log(`FAIL ${id} (${r.ms} ms, ${r.components} components)`);
     for (const p of r.problems) console.log(`  - ${p}`);
     continue;
   }
   if (r.thumb.length > MAX_THUMB) console.log(`  warning: thumbnail of ${id} is ${Math.round(r.thumb.length / 1000)} KB`);
-  for (const dir of [join(ROOT, 'artifacts', id), join(SITE, 'artifacts', id)]) {
+  const dirs = [join(SITE, 'artifacts', id)];
+  if (await access(join(ROOT, 'artifacts', id, 'dashboard.html')).then(() => true, () => false)) dirs.push(join(ROOT, 'artifacts', id));
+  for (const dir of dirs) {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'thumbnail.png'), r.thumb);
   }
@@ -157,5 +265,7 @@ for (const id of artifacts) {
 }
 await browser.close();
 server.close();
+await summary(results);
+const failed = results.filter((r) => r.problems.length).length;
 console.log(`${artifacts.length - failed}/${artifacts.length} artifacts rendered without error`);
 if (failed && !NO_FAIL) process.exit(1);

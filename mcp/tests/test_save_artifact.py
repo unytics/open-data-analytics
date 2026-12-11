@@ -38,11 +38,13 @@ def test_a_pull_request_with_the_gallery_version(settings, writer):
     branch = writer.branches[out["branch"]]
     assert branch["base"] == "main"
     files = branch["files"]
-    assert sorted(files) == ["artifacts/world-co2-emissions-since-1900/index.html", "artifacts/world-co2-emissions-since-1900/meta.yaml"]
-    html = files["artifacts/world-co2-emissions-since-1900/index.html"]
-    assert '<source-table name="owid_co2" url="../../data/owid-co2.parquet" format="parquet"></source-table>' in html
-    # The same page otherwise
-    assert html.replace('<source-table name="owid_co2" url="../../data/owid-co2.parquet" format="parquet"></source-table>\n', "") == ARGS["html"]
+    assert sorted(files) == ["artifacts/world-co2-emissions-since-1900/dashboard.html", "artifacts/world-co2-emissions-since-1900/meta.yaml"]
+    html = files["artifacts/world-co2-emissions-since-1900/dashboard.html"]
+    # A fragment: the <source-table> of the gallery, then the content of <body>; no document, no script file
+    assert html.startswith('<source-table name="owid_co2" url="../../data/owid-co2.parquet" format="parquet"></source-table>\n<h1>')
+    assert CO2_BODY in html
+    for absent in ("<html", "<head", "<body", "<title", "<script src", "<!DOCTYPE"):
+        assert absent not in html, absent
     meta = yaml.safe_load(files["artifacts/world-co2-emissions-since-1900/meta.yaml"])
     assert meta["sources"] == ["owid-co2"] and meta["lang"] == "en" and meta["tags"] == ["climate"]
     pr = writer.pull_requests[0]
@@ -58,7 +60,7 @@ def test_the_files_pass_the_validator_of_the_repository(settings, writer):
     files = writer.branches[out["branch"]]["files"]
     repo = repo_module.Repository()
     meta = yaml.safe_load(files[f"artifacts/{out['artifact_id']}/meta.yaml"])
-    assert repo_module.validate.check_artifact(out["artifact_id"], meta, files[f"artifacts/{out['artifact_id']}/index.html"], repo.sources, repo.tags) == []
+    assert repo_module.validate.check_artifact(out["artifact_id"], meta, files[f"artifacts/{out['artifact_id']}/dashboard.html"], repo.sources) == []
     # One set of rules: the server imports scripts/validate.py of the repository, not a copy
     assert Path(repo_module.validate.__file__).resolve() == Path(__file__).resolve().parents[2] / "scripts" / "validate.py"
 
@@ -76,16 +78,9 @@ def test_sources_are_found_from_the_tables_of_the_page(settings, writer):
 
 @pytest.mark.parametrize("html, message", [
     (page(CO2_BODY + '<source-table name="x" url="https://example.org/x.csv" format="csv"></source-table>'), "write no source tag"),
-    (page(CO2_BODY + '<img src="https://example.org/x.png">'), "not an allowed tag"),
-    (page(CO2_BODY + "<script>fetch('https://evil.example')</script>"), "script"),
-    (page(CO2_BODY.replace('format="int"', 'format="int" onclick="alert(1)"', 1)), "event handler"),
-    (page(CO2_BODY + '<a href="javascript:alert(1)">x</a>'), "javascript"),
-    (page(CO2_BODY + '<iframe src="https://example.org"></iframe>'), "not an allowed tag"),
     (page(CO2_BODY + '<bar-chart table="owid_co2" measure="max(co2)" by="country" where="year = 2025"></bar-chart>'), "where"),
-    (page(CO2_BODY.replace('height="260px"', 'height="260"')), "unit"),
     (page(CO2_BODY, lang="de"), "lang"),
     (page("<p>No data</p>"), "reads no table"),
-    (page(CO2_BODY).replace(repo_module.BI_COMPONENTS_SCRIPT, repo_module.BI_COMPONENTS_SCRIPT.replace(repo_module.BI_COMPONENTS_VERSION, "1.11.0")), "script"),
 ])
 def test_refused_pages(settings, writer, html, message):
     result = call(settings, writer, **{**ARGS, "html": html, "sources": []})
@@ -93,12 +88,16 @@ def test_refused_pages(settings, writer, html, message):
     assert not writer.branches and not writer.pull_requests
 
 
-def test_a_layout_css_link_is_tolerated(settings, writer):
-    # bi-components.js adds layout.css itself; a page that still links it is valid, and kept as written
-    link = f'<link rel="stylesheet" href="{repo_module.BI_COMPONENTS_CSS}">'
-    result = call(settings, writer, **{**ARGS, "html": page(CO2_BODY, head=link)})
+def test_style_and_inline_scripts_are_kept_the_head_is_dropped(settings, writer):
+    # In the gallery, the fragment runs in a sandboxed frame: inline scripts and any HTML are allowed
+    head = '<link rel="stylesheet" href="https://example.org/x.css"><style>.note{font-size:13px}</style><script>window.x = 1;</script>'
+    body = CO2_BODY + '<p class="note">Note</p><script>document.querySelector(".note").textContent += "!";</script><img src="data:image/png;base64,AA==" alt="">'
+    result = call(settings, writer, **{**ARGS, "html": page(body, head=head)})
     assert not result.is_error, result.content[0].text
-    assert link in writer.branches[result.structured_content["branch"]]["files"][f"artifacts/{result.structured_content['artifact_id']}/index.html"]
+    html = writer.branches[result.structured_content["branch"]]["files"][f"artifacts/{result.structured_content['artifact_id']}/dashboard.html"]
+    assert html.startswith("<style>.note{font-size:13px}</style>\n<script>window.x = 1;</script>\n<source-table ")
+    assert 'textContent += "!"' in html and "<img" in html
+    assert "example.org/x.css" not in html and "<script src" not in html and "<title" not in html
 
 
 def test_an_unknown_source_is_refused(settings, writer):
@@ -136,7 +135,7 @@ def test_a_new_source_readable_by_browsers(settings, writer, net):
     files = writer.branches[out["branch"]]["files"]
     assert "sources/city-counts.yaml" in files and not out["needs_mirror"]
     assert "id" not in yaml.safe_load(files["sources/city-counts.yaml"])
-    assert f'url="{NEW["original_url"]}" format="csv"' in files["artifacts/cities/index.html"]
+    assert f'url="{NEW["original_url"]}" format="csv"' in files["artifacts/cities/dashboard.html"]
     assert ("HEAD", NEW["original_url"], "93.184.216.34", "https://opendata.unytics.io") in net.requests
 
 
@@ -175,12 +174,13 @@ def test_without_a_token_save_artifact_says_so(settings):
     assert result.is_error and "not configured" in result.content[0].text
 
 
-def test_the_gallery_html_helper():
+def test_the_gallery_fragment_helper():
     html = page('<score-card table="owid_co2" measure="count(*)"></score-card>')
     sources = repo_module.Repository().sources
-    out = gallery.gallery_html(html, sources, ["owid-co2", "usgs-earthquakes-month"])
-    assert out.index("<body>") < out.index('name="owid_co2"') < out.index('name="usgs_earthquakes_month"') < out.index("<h1>")
+    out = gallery.gallery_fragment(html, sources, ["owid-co2", "usgs-earthquakes-month"])
+    assert out.index('name="owid_co2"') < out.index('name="usgs_earthquakes_month"') < out.index("<h1>")
     assert 'url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.csv" format="csv"' in out
+    assert "<body" not in out and "<script" not in out
 
 
 def test_the_page_of_the_reference_is_accepted(settings, writer):
@@ -189,6 +189,6 @@ def test_the_page_of_the_reference_is_accepted(settings, writer):
     from oda_mcp.repo import BI_COMPONENTS_SCRIPT
     text = RULES.format(script=BI_COMPONENTS_SCRIPT, connector="x")
     skeleton = text[text.index("<!DOCTYPE html>"):text.index("</html>") + len("</html>")] + "\n"
-    assert "font-family" not in skeleton and "data-theme" not in skeleton and "layout.css" not in skeleton
+    assert "data-theme" not in skeleton and "layout.css" not in skeleton
     result = call(settings, writer, **{**ARGS, "html": skeleton})
     assert not result.is_error, result.content[0].text
