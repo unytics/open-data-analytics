@@ -3,7 +3,8 @@
 # after the switch), render.mjs still fails on a refused query, an unknown table or a script error (fixtures), the
 # sandbox holds (no network, no access to the page), the site builds with its search index, and the MCP server (mcp/) passes its tests, end to end included,
 # with its Docker image and the routing of its Cloudflare Worker. The job is named "ci": it is the required status
-# check of the main branch. Nothing here deploys: see deploy.yml, deploy-mcp.yml and deploy-worker.yml.
+# check of the main branch. Nothing here deploys: see deploy.yml and deploy-mcp.yml
+# (the Worker is deployed by Terraform, in unytics/terraform).
 name: ci
 
 on:

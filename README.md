@@ -38,10 +38,11 @@ scripts/bump_bi_components.py  moves the gallery to another version of BI Compon
 tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
                                render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
-cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp
+cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp (deployed by
+                               Terraform, in unytics/terraform)
 prompts/daily-artifact.md      the prompt of a daily task that proposes one new dashboard
 .github/workflows/             ci.yml (job "ci", the required check), deploy.yml (GitHub Pages),
-                               deploy-mcp.yml (Cloud Run), deploy-worker.yml (Cloudflare)
+                               deploy-mcp.yml (Cloud Run)
 ```
 
 ### Languages
@@ -305,72 +306,45 @@ docker build -f mcp/Dockerfile -t opendata-mcp .   # from the root of the reposi
 
 ### Deployment
 
+The infrastructure is managed by Terraform, in [unytics/terraform](https://github.com/unytics/terraform): no
+manual step on Google Cloud, Cloudflare or GitHub.
+
+- **Google Cloud** (project unytics, europe-west1): the Cloud Run service `opendata-mcp` (its limits and its public
+  access), its runtime account `opendata-mcp` (whose only role is reading the secret below), the Artifact Registry
+  repository `opendata`, the secret `opendata-github-token` in Secret Manager (the GitHub token of `save_artifact`;
+  its value is set in Secret Manager, never in GitHub), and the deployment account `opendata-deployer`, which the
+  workflows of this repository impersonate through Workload Identity Federation (no key).
+- **Cloudflare**: the DNS record of opendata.unytics.io (proxied, SSL full), the Worker `opendata-mcp-router` and its
+  route `opendata.unytics.io/mcp*`. Its source is `cloudflare/worker.js` of this repository at the commit pinned in
+  unytics/terraform: to publish a change of the Worker, change that pinned commit there. No Cloudflare token here.
+- **GitHub**: the four secrets `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_SERVICE_ACCOUNT`,
+  `GCP_WORKLOAD_IDENTITY_PROVIDER`, the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
+  and status check **`ci`** required, no force push, no deletion) and GitHub Pages (custom domain).
+
+What this repository deploys:
+
+- `deploy.yml`: the gallery on GitHub Pages.
 - `deploy-mcp.yml` (after a merge that touches `mcp/`, the catalog or the rules, and by hand): builds
-  `mcp/Dockerfile`, pushes it to Artifact Registry (`<region>-docker.pkg.dev/<project>/opendata/opendata-mcp`),
-  copies `OPENDATA_GITHUB_TOKEN` to Secret Manager (`opendata-github-token`, through stdin), deploys the Cloud Run
-  service `opendata-mcp` (0 to 2 instances, 2 CPU, 4 GiB: DuckDB 1 GB plus the download cache, which Cloud Run
-  keeps in memory; 300 s timeout; `PUBLIC_URL=https://opendata.unytics.io/mcp`), runs a smoke test
-  (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query), and redeploys the Worker when
-  the Cloudflare secrets are set. The token could be a plain environment variable of the service instead; Secret
-  Manager keeps it out of the service's configuration, which more people can read.
-- `deploy-worker.yml` (after a change of `cloudflare/`, and by hand): tests the routing and deploys the Worker
-  with the address of the service.
-- Both fail at their first step, with the names of the missing secrets, when the secrets are not set. Neither runs
-  on a pull request: `ci` does not depend on them.
+  `mcp/Dockerfile`, pushes it to Artifact Registry (`europe-west1-docker.pkg.dev/<project>/opendata/opendata-mcp`),
+  deploys a new revision of the Cloud Run service `opendata-mcp` as `opendata-mcp` (0 to 2 instances, 2 CPU,
+  4 GiB: DuckDB 1 GB plus the download cache, which Cloud Run keeps in memory; 300 s timeout;
+  `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-github-token`), then
+  runs a smoke test (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query). It fails at its
+  first step, with the names of the missing secrets, when the `GCP_*` secrets are not set. It never runs on a pull
+  request: `ci` does not depend on it.
 
-## Maintainers: to do, in this order
+## Maintainers
 
-1. **Google Cloud** (once; `PROJECT_ID`, `REGION`, e.g. `europe-west1`):
+Everything above is managed by Terraform in unytics/terraform: a change of the infrastructure (a role, a limit of
+the service, the route, the version of the Worker) is a pull request there. What stays by hand:
 
-   ```sh
-   gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com \
-     iamcredentials.googleapis.com --project $PROJECT_ID
-   gcloud artifacts repositories create opendata --repository-format docker --location $REGION --project $PROJECT_ID
-   # The service account of the workflows
-   gcloud iam service-accounts create opendata-deploy --project $PROJECT_ID
-   SA=opendata-deploy@$PROJECT_ID.iam.gserviceaccount.com
-   for role in roles/run.admin roles/artifactregistry.writer roles/iam.serviceAccountUser; do
-     gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$SA --role $role; done
-   # The secret of the GitHub token: the workflow adds versions, Cloud Run (its default service account) reads it
-   gcloud secrets create opendata-github-token --replication-policy automatic --project $PROJECT_ID
-   gcloud secrets add-iam-policy-binding opendata-github-token --project $PROJECT_ID \
-     --member serviceAccount:$SA --role roles/secretmanager.admin
-   NUMBER=$(gcloud projects describe $PROJECT_ID --format 'value(projectNumber)')
-   gcloud secrets add-iam-policy-binding opendata-github-token --project $PROJECT_ID \
-     --member serviceAccount:$NUMBER-compute@developer.gserviceaccount.com --role roles/secretmanager.secretAccessor
-   # Workload Identity Federation for this repository only
-   gcloud iam workload-identity-pools create github --location global --project $PROJECT_ID
-   gcloud iam workload-identity-pools providers create-oidc open-data-analytics --location global \
-     --workload-identity-pool github --project $PROJECT_ID --issuer-uri https://token.actions.githubusercontent.com \
-     --attribute-mapping google.subject=assertion.sub,attribute.repository=assertion.repository \
-     --attribute-condition "assertion.repository == 'unytics/open-data-analytics'"
-   gcloud iam service-accounts add-iam-policy-binding $SA --project $PROJECT_ID --role roles/iam.workloadIdentityUser \
-     --member "principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/unytics/open-data-analytics"
-   ```
-
-   If a pool `github` already exists in the project, add only the provider. The service is public
-   (`--allow-unauthenticated`): an organisation policy that forbids `allUsers` must allow it for this project.
-2. **GitHub token**: a fine-grained personal access token on `unytics/open-data-analytics` only, with Contents:
-   read and write, and Pull requests: read and write. Create the labels `artifact` and `needs-mirror` (without
-   them the pull requests open, unlabelled).
-3. **Secrets of the repository** (Settings → Secrets and variables → Actions): `GCP_PROJECT_ID`, `GCP_REGION`,
-   `GCP_SERVICE_ACCOUNT` (`opendata-deploy@<project>.iam.gserviceaccount.com`), `GCP_WORKLOAD_IDENTITY_PROVIDER`
-   (`projects/<number>/locations/global/workloadIdentityPools/github/providers/open-data-analytics`),
-   `OPENDATA_GITHUB_TOKEN` (the token of step 2), then run **Actions → deploy-mcp → Run workflow**.
-4. **DNS and Cloudflare** (zone unytics.io), once GitHub Pages shows the certificate of opendata.unytics.io as
-   issued (Settings → Pages, "Enforce HTTPS" available):
-   - set the DNS record `opendata` to **Proxied** (orange cloud);
-   - set SSL/TLS of the zone to **Full** (not Flexible: with Flexible, Cloudflare calls GitHub Pages over http,
-     which redirects to https, in a loop);
-   - create an API token with Workers Scripts: Edit (account) and Workers Routes: Edit (zone unytics.io); add the
-     secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; run **Actions → deploy-worker → Run workflow**.
-     Its smoke test calls `https://opendata.unytics.io/mcp`.
-5. **Ruleset of `main`** (Settings → Rules): pull request required, status check **`ci`** required (the job that
-   now also runs the tests of the MCP server, its image and the Worker's routing), no force push, no deletion. No
-   workflow and no code pushes to `main`; `deploy-mcp` and `deploy-worker` are not required checks.
-6. **Claude**: add the connector (see [Add the connector in Claude](#add-the-connector-in-claude)) and try a
+1. **GitHub token of `save_artifact`**: a fine-grained personal access token on `unytics/open-data-analytics` only,
+   with Contents: read and write, and Pull requests: read and write, stored as a new version of the secret
+   `opendata-github-token` (Secret Manager, project unytics), then a deployment (**Actions → deploy-mcp → Run
+   workflow**) so that the service reads it. There is no `OPENDATA_GITHUB_TOKEN` secret in GitHub any more.
+2. **Claude**: add the connector (see [Add the connector in Claude](#add-the-connector-in-claude)) and try a
    question, a dashboard, then a `save_artifact` (a pull request appears, labelled `artifact`).
-7. **Daily task** (optional): a scheduled task in Claude with the connector and web search, whose prompt is
+3. **Daily task** (optional): a scheduled task in Claude with the connector and web search, whose prompt is
    [prompts/daily-artifact.md](prompts/daily-artifact.md) (everything under its line). It opens at most one pull
    request a day; a person reviews and merges.
 
