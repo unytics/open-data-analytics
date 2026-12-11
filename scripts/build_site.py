@@ -331,6 +331,12 @@ HOME_CSS = """
 .flow-steps li:not(:last-child)::before{top:auto;bottom:-19px;right:auto;left:32.5px;transform:rotate(135deg)}
 .flow-loop{margin:14px 0 0 !important;padding:10px 14px;justify-content:flex-start;border:1.5px dashed color-mix(in srgb,var(--flow-gold) 50%,transparent);border-radius:12px}
 .flow-loop::before,.flow-loop::after{content:none}}
+/* The manifesto under the title of the Vision page: large, on a gold rule (the gold of the logo, as the last step of
+   the path); the rule is a border, so nothing decorative is read aloud */
+.prose>.manifesto{max-width:30ch;margin:6px 0 32px;padding:4px 0 4px clamp(16px,2vw,24px);border-left:4px solid var(--rule-gold);font-size:clamp(22px,1rem + 1.5vw,30px);font-weight:500;line-height:1.32;letter-spacing:-.015em;color:var(--ink);text-wrap:balance}
+.manifesto{--rule-gold:#d97706}
+:root[data-theme="dark"] .manifesto{--rule-gold:#fbbf24}
+.prose strong{font-weight:650;color:var(--ink)}
 .prose ol{padding-left:1.3em}
 .prose li{margin:0 0 10px}
 /* The hero of the home page, after the image for social networks: on a pale tint, the logo, the promise, the calls to
@@ -700,12 +706,12 @@ def vision(csp: str) -> str:
     """Why the gallery exists, and the real path from a conversation in Claude to a published dashboard."""
     body = f"""<div class="wrap page prose">
 <h1>Vision</h1>
-<p class="lede">Anyone should be able to use a data product with their own tools, and help keep it alive for everyone.</p>
-<p>We want anyone to take open data and run their own analyses on it with their own assistant, Claude or ChatGPT,
-not with a tool picked for them. And when an analysis is worth keeping, it should not stay in one conversation: it should become a dashboard
-everyone can open, here.</p>
-<p>Governance is that of open source: each proposal is a pull request, reviewed by a person before it is published.
-But you never have to open a repository: everything goes through the connector, from your Claude.</p>
+<p class="manifesto">Anyone should be able to use a data product with their own tools, and help keep it alive for everyone.</p>
+<p>We want anyone to take open data and run their own analyses on it with <strong>their own assistant</strong>, Claude or ChatGPT,
+not with a tool picked for them. And when an analysis is worth keeping, it should not stay in one conversation: it should become <strong>a dashboard
+everyone can open</strong>, here.</p>
+<p>Governance is that of <strong>open source</strong>: each proposal is a pull request, <strong>reviewed by a person</strong> before it is published.
+But you <strong>never have to open a repository</strong>: everything goes through the connector, from your Claude.</p>
 <h2>From your Claude to everyone</h2>
 {CYCLE}
 <ol>
@@ -718,9 +724,9 @@ text, then merges it or asks for changes.</li>
 <li><strong>Published.</strong> Once merged, the site is rebuilt and the dashboard is online for everyone, ready to be
 opened, downloaded or reused from Claude.</li>
 </ol>
-<p>The connector is a standard MCP server, so ChatGPT can use it too for the analysis. We have tested this path in
-Claude only, and the live dashboard in the conversation is a Claude artifact: proposing a dashboard is, for now, a
-path for Claude.</p>
+<p>The connector is a standard MCP server, so <strong>ChatGPT can use it too</strong> for the analysis. We have tested this path in
+Claude only, and the live dashboard in the conversation is a Claude artifact: proposing a dashboard is, <strong>for now, a
+path for Claude</strong>.</p>
 <p class="cta"><a class="btn" href="/#claude">Analyze open data from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
 </div>"""
     return layout("Vision: Open Data Analytics", body, csp=csp, path="/vision/", pagefind_body=True, section="vision",
