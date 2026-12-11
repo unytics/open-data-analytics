@@ -35,9 +35,9 @@ scripts/check_site.mjs         smoke test: gallery, filters, search, source page
 scripts/theme_check.mjs        the light/dark checks of render.mjs and check_site.mjs
 scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB (run by hand)
 scripts/bump_bi_components.py  moves the gallery to another version of BI Components, in one command
-scripts/brand_assets.mjs       favicon.ico, apple-touch-icon.png, og-image.png in static/, from static/favicon.svg
+scripts/brand_assets.mjs       favicons, og-image.png and the hero captures (hero-*.webp|jpg) in static/, from its logos
                                and a capture of a dashboard of the published site (run by hand)
-static/                        favicons and the image for social networks, copied to the root of the site
+static/                        favicons, logo, image for social networks, hero captures, copied to the root of the site
 tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
                                render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
@@ -98,12 +98,16 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   `<footer>`).
 - **Vision** (`/vision/`): why the gallery exists and the real path, in four steps and a diagram, from a
   conversation in Claude to a dashboard published for everyone (connector, `save_artifact`, review, merge); in the
-  header, the footer and the intro.
+  header, the footer and the hero.
 - **How it works** (`/how-it-works/`): the technical side kept off the gallery (computed in the browser with
   DuckDB-WASM, one HTML file per dashboard written with BI Components, the sandbox, the sources, the path from Claude
-  to a pull request labelled `artifact`); linked from the intro and the footer.
-- **Favicons and sharing**: every page of the Host has the favicons of `static/` (the logo of Open Data Analytics on
-  unytics.io), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with
+  to a pull request labelled `artifact`); linked from the hero and the footer.
+- **Hero** of the home page: the logo of Open Data Analytics (`static/logo.svg`, the amber hexagon of unytics.io and
+  of `og-image.png`), the headline, one short line, "Build your own from Claude" and "Our vision", the address of the
+  connector with its Copy button, "How it works", and a capture of a real dashboard (`HERO_SHOT` of `build_site.py`),
+  light and dark, WebP 720/1440 with a JPEG fallback, linked to its page; made by `scripts/brand_assets.mjs --only hero`.
+- **Favicons and sharing**: every page of the Host has the favicons of `static/` (the cyan mark of the header,
+  `favicon.svg`), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with
   absolute addresses. The page of an artifact shares its own title, description and thumbnail; the other pages share
   `og-image.png` (made by `scripts/brand_assets.mjs` from a real dashboard). `host.js` swaps these tags on navigation.
 - **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
