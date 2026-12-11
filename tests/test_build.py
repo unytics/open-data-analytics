@@ -124,7 +124,8 @@ def test_favicons_and_social_tags_on_every_page_of_the_host(tmp_path):
         assert (site / name).stat().st_size > 0, name
     assert (site / "og-image.png").stat().st_size < 300_000
     pages = {"/": site / "index.html", "/sources/": site / "sources" / "index.html",
-             "/how-it-works/": site / "how-it-works" / "index.html", "/vision/": site / "vision" / "index.html"}
+             "/how-it-works/": site / "how-it-works" / "index.html", "/vision/": site / "vision" / "index.html",
+             "/use-in-claude/": site / "use-in-claude" / "index.html"}
     pages.update({f"/artifacts/{a}/": site / "artifacts" / a / "index.html" for a in ARTIFACTS})
     pages.update({f"/sources/{s}/": site / "sources" / s / "index.html" for s in SOURCES})
     for path, file in pages.items():
@@ -151,17 +152,41 @@ def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
     intro = out[out.index('<section class="hero"'):out.index("</section>")]
     for word in ("DuckDB", "BI Components", "HTML file", "browser"):
         assert word not in intro, word
-    assert '<a class="btn" href="#claude">Analyze open data from Claude</a>' in intro
+    assert '<a class="btn" href="/use-in-claude/">Analyze open data from Claude</a>' in intro
     assert '<a class="btn ghost" href="/vision/">Our vision</a>' in intro
     assert 'href="/how-it-works/"' in intro and "reviewed" in intro
     assert build_site.MCP_URL not in intro  # the address of the connector is in "Use it in Claude" (#claude)
     claude = out[out.index('id="claude"'):]
     assert f'value="{build_site.MCP_URL}"' in claude and 'data-oda-copy="oda-mcp-url"' in claude
+    assert '<a href="/use-in-claude/">Step-by-step guide' in claude and claude.count("<li><h3>") == 3
     assert '<img src="/logo.svg"' in intro
     page = build_site.how_it_works(ARTIFACTS, SOURCES, CSP)
     assert "DuckDB-WASM" in page and build_site.BI_URL in page and build_site.MCP_URL in page and "data-pagefind-body" in page
     page = build_site.vision(CSP)
     assert "<svg" in page and build_site.MCP_URL in page and "<code>artifact</code>" in page and "data-pagefind-body" in page
+    assert 'href="/use-in-claude/">Analyze open data from Claude</a>' in page and "/#claude" not in page
+
+
+def test_the_guide_to_the_connector(tmp_path, monkeypatch):
+    out = build_site.use_in_claude(ARTIFACTS, SOURCES, CSP)
+    assert "data-pagefind-body" in out and '<a href="/use-in-claude/" aria-current="page">Use in Claude</a>' in out
+    assert f'value="{build_site.MCP_URL}"' in out and 'data-oda-copy="oda-mcp-url"' in out
+    for url in (build_site.CLAUDE_CUSTOM_CONNECTORS, build_site.CLAUDE_CONNECTORS, build_site.OPENAI_CUSTOM_MCP, build_site.ARTIFACT_PULLS):
+        assert f'href="{url}"' in out, url
+    for tool in ("search_sources", "query", "bi_components_reference", "run_queries", "save_artifact"):
+        assert f"<code>{tool}</code>" in out, tool
+    for _, sid in build_site.GUIDE_QUESTIONS:
+        assert sid in SOURCES and f'href="/sources/{sid}/"' in out
+    for anchor in ("add", "ask", "promote", "chatgpt", "faq"):
+        assert f'<h2 id="{anchor}">' in out and f'href="#{anchor}"' in out
+    # The captures of Claude and GitHub: only those a maintainer committed, never an empty frame
+    for name in build_site.USER_SHOTS:
+        assert (f"/use-in-claude/{name}.png" in out) == (build_site.GUIDE_DIR / f"{name}.png").exists()
+    monkeypatch.setattr(build_site, "GUIDE_DIR", tmp_path)
+    (tmp_path / "conversation.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (1200).to_bytes(4, "big") + (800).to_bytes(4, "big"))
+    out = build_site.use_in_claude(ARTIFACTS, SOURCES, CSP)
+    assert '<img src="/use-in-claude/conversation.png" width="1200" height="800"' in out
+    assert "/use-in-claude/add-connector.png" not in out and "/use-in-claude/pull-request.png" not in out
 
 
 def test_the_hero_shows_a_real_dashboard_without_layout_shift():
@@ -209,7 +234,7 @@ def test_the_sitemap_lists_every_page_and_only_pages(tmp_path):
     assert len(locs) == len(set(locs))
     paths = [loc.removeprefix(SITE_URL + "/") for loc in locs]
     assert all(loc.startswith(SITE_URL + "/") for loc in locs)
-    expected = {"", "vision/", "how-it-works/", "sources/", "late/",
+    expected = {"", "vision/", "how-it-works/", "use-in-claude/", "sources/", "late/",
                 *(f"artifacts/{a}/" for a in ARTIFACTS), *(f"sources/{s}/" for s in SOURCES)}
     assert set(paths) == expected
     for path in paths:  # every address is a page of the site, never a 404
