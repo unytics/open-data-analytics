@@ -1,6 +1,6 @@
 ---
 name: review-dashboard-prs
-description: Review the open dashboard pull requests of unytics/open-data-analytics (label `artifact`, opened by the MCP tool save_artifact) without a human, and act on each one - add a mirror when needed, merge (squash), ask for changes or decline - then end with a summary in French. Run by a daily scheduled session; use it when asked to review, triage or merge the dashboard pull requests of the gallery.
+description: Review the open dashboard pull requests of unytics/open-data-analytics (label `artifact`, opened by the MCP tool save_artifact or the skill weekly-analysis) without a human, and act on each one - add a mirror when needed, merge (squash), ask for changes or decline - then end with a summary in French. Run by a daily scheduled session; use it when asked to review, triage or merge the dashboard pull requests of the gallery.
 ---
 
 # Review the dashboard pull requests of the gallery
