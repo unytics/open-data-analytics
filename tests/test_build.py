@@ -206,9 +206,10 @@ def test_the_guide_to_the_connector(tmp_path, monkeypatch):
         assert f"<code>{tool}</code>" in out, tool
     assert build_site.html.escape(build_site.NAME_IT) in out and len(build_site.GUIDE_PROMPTS) == 4
     for prompt, sid, tools in build_site.GUIDE_PROMPTS:
-        assert sid in SOURCES and f'href="/sources/{sid}/"' in out
+        assert sid is None or (sid in SOURCES and f'href="/sources/{sid}/"' in out)
         assert "Open Data Analytics" in prompt and build_site.html.escape(prompt) in out  # the prompt names the connector
         assert set(tools) <= {"search_sources", "query", "bi_components_reference", "save_artifact"}
+    assert any(sid is None for _, sid, _ in build_site.GUIDE_PROMPTS) and "A new source found on the web" in out
     for anchor in ("add", "ask", "promote", "chatgpt", "faq"):
         assert f'<h2 id="{anchor}">' in out and f'href="#{anchor}"' in out
     # The captures of Claude and GitHub: only those a maintainer committed, never an empty frame

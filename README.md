@@ -382,13 +382,14 @@ the gallery. For example:
 
 - "With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France
   right now, by region?" (`search_sources`, `query`)
-- "Using the Open Data Analytics connector, give me the median price per m² of apartments sold in Paris in 2025 by
-  arrondissement, comparing small (under 30 m²) and large (80 m² or more) ones, then build a live BI Components dashboard."
-  (`search_sources`, `query`, `bi_components_reference`; the artifact calls `run_queries`)
+- "With Open Data Analytics, what is the median price per m² of apartments sold in Paris in 2025 by arrondissement,
+  small ones (under 30 m²) versus large ones (80 m² or more)? Make a dashboard." (`search_sources`, `query`,
+  `bi_components_reference`; the artifact calls `run_queries`)
 - "With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas was
-  burned? Make it a live BI Components dashboard I can propose to the gallery." (the same, then `save_artifact` once you agree)
-- "With Open Data Analytics, which European countries increased their share of renewable energy the most between 2015
-  and 2025?" (`search_sources`, `query`)
+  burned? Make a dashboard." (the same)
+- "Pick an energy, climate, prices or transport story in this week's news, search the web for an open dataset from an
+  official publisher that sheds light on it, analyse it with the Open Data Analytics connector and make a dashboard.
+  Then propose it to the gallery." (a new source: `query` on its URL, then `save_artifact` once you agree)
 
 For a live dashboard the artifact declares the capability the reference describes, with the connector's name. Other
 MCP clients use the same URL (streamable HTTP).
