@@ -28,6 +28,7 @@
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
+import { fakeApi } from './test_api.mjs';
 import { readFile, writeFile, readdir, stat, mkdir, appendFile, access, copyFile } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,7 @@ async function fileFor(dir, urlPath) {
 
 function serve(dir) {
   const server = createServer(async (req, res) => {
+    if (fakeApi(req, res)) return;  // /api/counts of a site built with the Turnstile site key (test_api.mjs)
     try {
       const file = await fileFor(dir, new URL(req.url, 'http://x').pathname);
       const body = await readFile(file);
