@@ -1,0 +1,24 @@
+title: Eurostat, share of energy from renewable sources (nrg_ind_ren)
+description: >-
+  Share of renewable energy in gross final energy consumption, by country (EU members, EU aggregates and
+  neighbours), every year since 2004, overall and for electricity, heating and cooling, and transport. The
+  latest year is provisional.
+publisher: Eurostat
+homepage: https://ec.europa.eu/eurostat/databrowser/view/nrg_ind_ren/default/table
+original_url: https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/nrg_ind_ren/?format=SDMX-CSV
+format: csv
+cors: true
+size: 0.23 MB CSV, about 3,200 rows
+licence: CC BY 4.0 (Eurostat reuse policy)
+licence_url: https://ec.europa.eu/eurostat/about-us/policies/copyright
+attribution: "Eurostat, nrg_ind_ren, CC BY 4.0"
+update_frequency: yearly
+tags: [energy, renewables, europe]
+columns:
+  - {name: nrg_bal, type: VARCHAR, description: "REN (all uses), REN_ELC (electricity), REN_HEAT_CL (heating and cooling), REN_TRA (transport)"}
+  - {name: geo, type: VARCHAR, description: "Country or aggregate code: FR, DE, EU27_2020..."}
+  - {name: TIME_PERIOD, type: BIGINT, description: Year}
+  - {name: OBS_VALUE, type: DOUBLE, description: Share in percent}
+notes: >-
+  The API URL ends with a query string: write format="csv" on <source-table>. Countries are codes: translate
+  them in columns="case geo when ... end".

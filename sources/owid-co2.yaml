@@ -1,0 +1,40 @@
+title: Our World in Data, CO₂ emissions
+description: >-
+  Annual CO₂ emissions from fossil fuels and industry by country and world region, with population,
+  emissions per capita, share of global emissions, cumulative emissions and consumption-based emissions,
+  based on the Global Carbon Project. The mirror keeps 13 columns from 1900 onwards.
+publisher: Our World in Data (Global Carbon Project)
+homepage: https://github.com/owid/co2-data
+original_url: https://owid-public.owid.io/data/co2/owid-co2-data.csv
+format: csv
+cors: true
+size: 34 MB CSV, 79 columns
+licence: CC BY 4.0
+licence_url: https://creativecommons.org/licenses/by/4.0/
+attribution: "Our World in Data, CO₂ and Greenhouse Gas Emissions (Global Carbon Project), CC BY 4.0"
+update_frequency: yearly
+tags: [climate, co2, world]
+columns:
+  - {name: country, type: VARCHAR, description: "Country or region (World, continents and income groups too)"}
+  - {name: iso_code, type: VARCHAR, description: "ISO 3166-1 alpha-3 code; empty or OWID_* for regions"}
+  - {name: year, type: BIGINT, description: Year}
+  - {name: population, type: BIGINT, description: Population}
+  - {name: co2, type: DOUBLE, description: Annual CO₂ emissions in million tonnes}
+  - {name: co2_per_capita, type: DOUBLE, description: Tonnes of CO₂ per person}
+  - {name: share_global_co2, type: DOUBLE, description: Share of global emissions in percent}
+  - {name: cumulative_co2, type: DOUBLE, description: Cumulative emissions since 1750 in million tonnes}
+  - {name: consumption_co2_per_capita, type: DOUBLE, description: Consumption-based tonnes of CO₂ per person}
+  - {name: coal_co2, type: DOUBLE, description: Emissions from coal in million tonnes}
+  - {name: oil_co2, type: DOUBLE, description: Emissions from oil in million tonnes}
+  - {name: gas_co2, type: DOUBLE, description: Emissions from gas in million tonnes}
+  - {name: cement_co2, type: DOUBLE, description: Emissions from cement in million tonnes}
+mirror: data/owid-co2.parquet
+mirror_sql: |
+  select country, iso_code, year::bigint as year, population::bigint as population, co2, co2_per_capita,
+    share_global_co2, cumulative_co2, consumption_co2_per_capita, coal_co2, oil_co2, gas_co2, cement_co2
+  from read_csv('{input}', header = true)
+  where year >= 1900
+  order by country, year
+mirror_refreshed: 2026-12-11
+notes: >-
+  The original CSV (34 MB) can be read directly but costs 40 MB and 8 seconds per page view: use the mirror.

@@ -1,0 +1,66 @@
+# Checks every pull request and every push: the catalog and the artifacts validate, the tests pass, every
+# artifact renders in Chromium under its Content-Security-Policy without error, and the site builds with its
+# search index. The job is named "ci": it is the required status check of the main branch.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Pull requests opened by workflows (refresh-mirrors.yml) do not trigger pull_request: that workflow starts
+  # this one on its branch instead, so that the "ci" check exists on the head commit of its pull request.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Validate the catalog and the artifacts
+        run: python scripts/validate.py
+      - name: Tests
+        run: python -m pytest -q
+      - name: Build the site
+        run: python scripts/build_site.py
+      - name: Render every artifact (fails on any error) and capture the thumbnails
+        run: node scripts/render.mjs
+      - name: Upload the thumbnails
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thumbnails
+          path: artifacts/*/thumbnail.png
+          if-no-files-found: warn
+      - name: Search index
+        run: npx pagefind --site _site
+      - name: Check the gallery, the search and the source pages
+        run: node scripts/check_site.mjs --screenshots site-screenshots
+      - name: Upload the screenshots of the site
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-screenshots
+          path: site-screenshots/
+          if-no-files-found: ignore

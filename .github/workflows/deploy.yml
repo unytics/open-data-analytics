@@ -1,0 +1,64 @@
+# Builds the gallery and publishes it on GitHub Pages (https://opendata.unytics.io).
+# Thumbnails are captured again at every build, from the live data, into the published site only: no workflow
+# ever pushes to main (the branch is protected). The thumbnails committed in artifacts/ are the fallback when an
+# artifact fails to render here (an upstream source down, say): render.mjs --no-fail reports it and keeps the
+# committed one, so one outage does not block the publication of the whole gallery. Pull requests are strict.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Validate
+        run: python scripts/validate.py
+      - name: Build the site
+        run: python scripts/build_site.py
+      - name: Fresh thumbnails (an artifact that fails keeps its committed thumbnail)
+        run: node scripts/render.mjs --no-fail
+      - name: Search index
+        run: npx pagefind --site _site
+      - name: Check the site
+        run: node scripts/check_site.mjs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

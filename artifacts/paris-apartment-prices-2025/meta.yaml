@@ -1,0 +1,9 @@
+id: paris-apartment-prices-2025
+title: "Prix des appartements à Paris en 2025"
+description: >-
+  Prix médian au mètre carré des appartements vendus à Paris en 2025 (DVF), par arrondissement, par mois
+  et par taille de logement, avec la distribution des prix.
+lang: fr
+sources: [dvf-paris-2025]
+created: 2026-12-11
+tags: [logement, prix, paris]

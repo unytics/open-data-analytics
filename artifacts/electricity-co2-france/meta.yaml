@@ -1,0 +1,9 @@
+id: electricity-co2-france
+title: "Quand l'électricité française est-elle la plus carbonée ?"
+description: >-
+  Intensité carbone, consommation et production par filière de l'électricité française au quart d'heure
+  (éCO2mix temps réel) : la hausse de l'hiver, le rôle du gaz et la pointe du soir.
+lang: fr
+sources: [eco2mix-national-realtime]
+created: 2026-12-11
+tags: [énergie, électricité, co2, france]

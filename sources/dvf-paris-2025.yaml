@@ -1,0 +1,45 @@
+title: Property sales in Paris, 2025 (DVF), single apartments
+description: >-
+  Sales of a single apartment in Paris in 2025, from the geolocated "Demandes de valeurs foncières" (DVF):
+  date, price, built surface, number of rooms, arrondissement and price per square metre. The mirror keeps
+  sales ("Vente") of exactly one apartment of at least 9 m², and no address, parcel or mutation identifier.
+publisher: DGFiP, geolocated by Etalab
+homepage: https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres-geolocalisees/
+original_url: https://files.data.gouv.fr/geo-dvf/latest/csv/2025/departements/75.csv.gz
+format: csv.gz
+cors: false
+size: 2.1 MB gzipped CSV, about 84,000 rows
+licence: Licence Ouverte 2.0 (Etalab), with the DVF conditions of use
+licence_url: https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres/
+attribution: "DGFiP, Demandes de valeurs foncières géolocalisées (Etalab), Licence Ouverte 2.0"
+update_frequency: twice a year
+tags: [housing, prices, paris, france]
+columns:
+  - {name: date_mutation, type: DATE, description: Date of the sale}
+  - {name: prix, type: DOUBLE, description: Price in euros}
+  - {name: surface, type: INTEGER, description: Built surface in m²}
+  - {name: pieces, type: INTEGER, description: Number of main rooms}
+  - {name: arrondissement, type: VARCHAR, description: "Arrondissement, such as 'Paris 06'"}
+  - {name: prix_m2, type: DOUBLE, description: Price per m² in euros}
+mirror: data/dvf-paris-2025.parquet
+mirror_sql: |
+  with apartments as (
+    select id_mutation, any_value(date_mutation) as date_mutation, any_value(valeur_fonciere) as prix,
+      sum(surface_reelle_bati) as surface, any_value(code_postal) as code_postal,
+      max(nombre_pieces_principales) as pieces
+    from read_csv('{input}', header = true, all_varchar = false)
+    where nature_mutation = 'Vente' and type_local = 'Appartement'
+    group by id_mutation
+    having count(*) = 1
+  )
+  select date_mutation::date as date_mutation, prix::double as prix, surface::int as surface,
+    pieces::int as pieces, 'Paris ' || right(code_postal::varchar, 2) as arrondissement,
+    round(prix / surface) as prix_m2
+  from apartments
+  where surface >= 9 and prix > 0
+  order by date_mutation, arrondissement, prix, surface, pieces
+mirror_refreshed: 2026-12-11
+notes: >-
+  The original file has no CORS header (it redirects to a storage without one) and is gzipped: artifacts
+  must read the mirror. The DVF conditions forbid re-identifying people: no artifact may list addresses,
+  parcels or individual sales.

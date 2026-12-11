@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prix des appartements à Paris en 2025</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/layout.css">
+<script src="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/bi-components.js" defer></script>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:0;padding:24px clamp(16px,4vw,48px);color:#14181f;background:#fff}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+.lede{max-width:72ch;margin:0 0 6px;font-size:16px}
+.note{font-size:13px;color:#555;margin:0 0 18px;max-width:90ch}
+</style>
+</head>
+<body>
+<h1>Paris en 2025 : 9 700 € le m², de 8 000 € (19e) à 14 100 € (6e)</h1>
+<p class="lede">Ventes d'appartements à Paris en 2025, d'après les Demandes de valeurs foncières (DVF). Une vente = un seul appartement (lots multiples exclus), surface bâtie d'au moins 9 m².</p>
+<p class="note">Miroir Parquet nettoyé du fichier d'origine (qui n'est pas lisible depuis un navigateur) : ni adresse, ni parcelle, ni identifiant de vente.</p>
+
+<source-table name="ventes" format="parquet" url="../../data/dvf-paris-2025.parquet" date-column="date_mutation"
+  columns="*, case when pieces &lt;= 1 then '1 pièce' when pieces &gt;= 5 then '5 pièces et plus' else pieces || ' pièces' end as taille"></source-table>
+
+<period-filter presets="all,ytd" default="all" max="2025-12-31"></period-filter>
+<value-filter dimension="taille" table="ventes" type="segmented" label="Taille"></value-filter>
+<bi-row>
+  <score-card title="Prix médian au m²" table="ventes" measure="median(prix_m2)" format="eur"></score-card>
+  <score-card title="Prix médian d'une vente" table="ventes" measure="median(prix)" format="eur"></score-card>
+  <score-card title="Surface médiane (m²)" table="ventes" measure="median(surface)" format="int"></score-card>
+  <score-card title="Ventes" table="ventes" measure="count(*)" format="int"></score-card>
+</bi-row>
+<bi-row>
+  <bar-chart title="Prix médian au m² par arrondissement" table="ventes" measure="median(prix_m2) as Prix" by="arrondissement" horizontal sort-by="Prix desc" limit="20" format="eur" height="560px"></bar-chart>
+  <bar-chart title="Ventes et prix au m², par mois" table="ventes" measure="count(*) as Ventes, median(prix_m2) as Prix" time="month" format="Ventes:int, Prix:eur:line:right" height="560px"></bar-chart>
+</bi-row>
+<histogram-chart title="Distribution des prix au m² (ventes de 3 000 à 25 000 €)" table="ventes" by="prix_m2" bins="44" where="prix_m2 between 3000 and 25000" height="260px"></histogram-chart>
+</body>
+</html>

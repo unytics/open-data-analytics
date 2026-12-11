@@ -1,0 +1,29 @@
+title: USGS earthquakes, past 30 days
+description: >-
+  Every earthquake and seismic event recorded by the USGS Earthquake Hazards Program over the past 30 days:
+  time, position, depth, magnitude, place and the network that detected it. Dense regional networks (Alaska,
+  California) record small events that the rest of the world does not: the catalogue is complete worldwide
+  only from about magnitude 4.5.
+publisher: U.S. Geological Survey, Earthquake Hazards Program
+homepage: https://earthquake.usgs.gov/earthquakes/feed/v1.0/csv.php
+original_url: https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.csv
+format: csv
+cors: true
+size: 2.1 MB (0.6 MB compressed in transfer), about 10,000 events
+licence: Public domain (U.S. Government)
+licence_url: https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits
+attribution: "U.S. Geological Survey, Earthquake Hazards Program, all_month feed (public domain)"
+update_frequency: every minute
+tags: [earth, earthquakes, world]
+columns:
+  - {name: time, type: TIMESTAMPTZ, description: Time of the event (UTC)}
+  - {name: latitude, type: DOUBLE, description: Latitude}
+  - {name: longitude, type: DOUBLE, description: Longitude}
+  - {name: depth, type: DOUBLE, description: Depth in km}
+  - {name: mag, type: DOUBLE, description: Magnitude}
+  - {name: place, type: VARCHAR, description: "Description of the place, such as '70 km WSW of Cantwell, Alaska'"}
+  - {name: type, type: VARCHAR, description: "Event type: earthquake, quarry blast, explosion..."}
+  - {name: net, type: VARCHAR, description: Network that contributed the event}
+notes: >-
+  time is read as TIMESTAMPTZ and DuckDB-WASM has no time zone support: use epoch_ms(epoch_ms(time))::date
+  rather than time::date.

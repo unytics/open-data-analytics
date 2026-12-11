@@ -1,0 +1,28 @@
+title: Road accidents with injuries in France, 2025 (BAAC), people involved
+description: >-
+  One row per person involved in a road accident with injuries in France in 2025: driver, passenger or
+  pedestrian, severity of the injury (unharmed, killed, hospitalised, slightly injured), sex and year of
+  birth. Join it to baac-2025-characteristics on Num_Acc.
+publisher: ONISR, Ministère de l'Intérieur
+homepage: https://www.data.gouv.fr/datasets/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025
+original_url: https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141441/usagers-2025.csv
+format: csv
+cors: true
+size: 14 MB CSV, about 125,000 people
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+attribution: "ONISR, bases de données annuelles des accidents corporels de la circulation routière, Licence Ouverte 2.0"
+update_frequency: yearly
+tags: [transport, road-safety, france]
+columns:
+  - {name: Num_Acc, type: BIGINT, description: Accident identifier}
+  - {name: catu, type: INTEGER, description: "1 driver, 2 passenger, 3 pedestrian"}
+  - {name: grav, type: INTEGER, description: "1 unharmed, 2 killed, 3 hospitalised, 4 slightly injured"}
+  - {name: sexe, type: INTEGER, description: "1 male, 2 female"}
+  - {name: an_nais, type: INTEGER, description: Year of birth}
+mirror: data/baac-2025-users.parquet
+mirror_sql: |
+  select Num_Acc, catu::int as catu, grav::int as grav, sexe::int as sexe, an_nais::int as an_nais
+  from read_csv('{input}', delim = ';', header = true)
+  order by Num_Acc, catu, grav, sexe, an_nais
+mirror_refreshed: 2026-12-11

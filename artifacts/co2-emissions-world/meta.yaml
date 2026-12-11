@@ -1,0 +1,9 @@
+id: co2-emissions-world
+title: "Global CO₂ emissions since 1900"
+description: >-
+  Annual and cumulative CO₂ emissions from fossil fuels and industry (Our World in Data): the world record
+  of 2025, the largest emitters today and in history, and France at its lowest since 1955.
+lang: en
+sources: [owid-co2]
+created: 2026-12-11
+tags: [climate, co2, world]
