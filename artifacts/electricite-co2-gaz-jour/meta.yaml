@@ -1,0 +1,14 @@
+id: electricite-co2-gaz-jour
+title: 'Électricité française : intensité carbone et production au gaz, jour par jour'
+description: 'Intensité carbone de l''électricité française (moyenne pondérée par la consommation) et électricité
+  produite par les centrales à gaz, jour par jour et au quart d''heure, en direct depuis le début de la semaine
+  ou sur 7 et 30 jours. Données : RTE, éCO2mix national temps réel (ODRÉ).'
+lang: fr
+sources:
+- eco2mix-national-realtime
+created: 2026-12-11
+tags:
+- energy
+- electricity
+- co2
+- france
