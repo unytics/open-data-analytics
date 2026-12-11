@@ -739,7 +739,7 @@ def claude_steps() -> str:
     return f"""<ol class="steps">
 <li><h3>Add the connector</h3><p>In Claude: Customize, Connectors, Add custom connector. No account or key.</p>
 {copy_box()}</li>
-<li><h3>Ask about open data</h3><p>Claude searches this catalog or the web, queries the data with DuckDB and can draw a live dashboard.</p></li>
+<li><h3>Ask with the connector</h3><p>&ldquo;{E(GUIDE_PROMPTS[0][0])}&rdquo; Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
 <li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed by a person before it is published here.</p></li>
 </ol>
 <p class="guide"><a href="/use-in-claude/">Step-by-step guide <span aria-hidden="true">&rarr;</span></a></p>"""
@@ -800,8 +800,9 @@ def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) ->
 </section>
 <section class="block claude" id="claude" aria-labelledby="claude-title">
 <h2 id="claude-title">Use it in Claude</h2>
-<p class="lede">The gallery is also an MCP server: Claude can search these {ns} sources and the web, query open data with
-DuckDB and build a dashboard with you.</p>
+<p class="lede">The gallery is also an MCP server. Claude can already answer many questions with web search; with
+the connector it computes with DuckDB on the raw files of these {ns} sources (or any public file), draws a dashboard
+that stays live and proposes it to the gallery.</p>
 {claude_steps()}
 </section>
 </div>"""
@@ -869,8 +870,9 @@ But you <strong>never have to open a repository</strong>: everything goes throug
 <h2>From your Claude to everyone</h2>
 {CYCLE}
 <ol>
-<li><strong>Analyze.</strong> Add the connector <code>{MCP_URL}</code> in Claude (no account, no key). Ask a question:
-Claude searches the catalog or the web for a dataset, queries it and draws a live dashboard in the conversation.</li>
+<li><strong>Analyze.</strong> Add the connector <code>{MCP_URL}</code> in Claude (no account, no key). Ask a question and
+name the connector (&ldquo;With Open Data Analytics, &hellip;&rdquo;): Claude searches the catalog or the web for a
+dataset, computes on it and draws a live dashboard in the conversation.</li>
 <li><strong>Propose.</strong> Ask Claude to publish it. The connector checks the dashboard against the rules of the
 gallery and opens a pull request labelled <code>artifact</code>; Claude gives you its link. No GitHub account needed.</li>
 <li><strong>Reviewed.</strong> The checks of the gallery render the dashboard; a person reviews its data, licence and
@@ -910,8 +912,8 @@ loaded by the site, which answers only the queries that pass the safety checks o
 <p>The {len(sources)} datasets of the {len(artifacts)} dashboards each state their publisher, licence and attribution:
 see <a href="/sources/">Sources</a>.</p>
 <h2>From Claude to the gallery</h2>
-<p>Add the connector <code>{MCP_URL}</code> in Claude. Ask a question on open data: Claude searches this catalog or
-the web for a dataset, queries it with DuckDB and draws a live dashboard in the conversation. When you ask it to
+<p>Add the connector <code>{MCP_URL}</code> in Claude. Ask a question on open data, naming the connector: Claude
+searches this catalog or the web for a dataset, queries it with DuckDB and draws a live dashboard in the conversation. When you ask it to
 propose the dashboard to the gallery, it opens a pull request on <a href="{REPO_URL}/pulls">GitHub</a>, labelled
 <code>artifact</code>. The checks of the gallery render it (no error, light and dark), a person reviews it, and once
 merged it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
@@ -978,24 +980,55 @@ def guide_dashboard(artifacts: dict[str, dict]) -> str:
             f'Claude writes as an artifact, reading the same tables.</figcaption></figure>')
 
 
-# Questions that the catalog answers (sources/*.yaml): (question, the source that answers it)
-GUIDE_QUESTIONS = [
-    ("How have the CO₂ emissions of China, the United States and the EU changed since 1990?", "owid-co2"),
-    ("Where does France stand among EU countries for the share of renewable energy?", "eurostat-renewables-share"),
-    ("At what time of day is French electricity the most carbon-intensive?", "eco2mix-national-realtime"),
-    ("Where were the strongest earthquakes of the past 30 days, and is there a detection bias?", "usgs-earthquakes-month"),
+# What the connector adds to web search, in one honest sentence (the guide and the home page)
+CONNECTOR_VALUE = ("Claude can already answer many questions with web search; the connector adds what search cannot: "
+                   "computations with DuckDB on the full files of the catalog (aggregates, filters and joins nobody has "
+                   "published), live feeds read when you ask, a dashboard that stays live in a Claude artifact and "
+                   "recomputes through the connector, and a way to propose it to this gallery.")
+NAME_IT = "Name the connector in your request, or Claude may just search the web."
+# Prompts that need the connector (sources/*.yaml): (prompt, the source it reads, the tools Claude should call).
+# Each one was run with query on the tables of the catalog before being written here; no figure is quoted that was not
+# computed. The figures of live sources change: never quote them here.
+GUIDE_PROMPTS = [
+    ("With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France "
+     "right now, by region?", "fuel-prices-fr", ("search_sources", "query")),
+    ("Using the Open Data Analytics connector, give me the median price per m² of apartments sold in Paris in 2025 by "
+     "arrondissement, comparing small (under 30 m²) and large (80 m² or more) ones, then build a live BI Components "
+     "dashboard.",
+     "dvf-paris-2025", ("search_sources", "query", "bi_components_reference")),
+    ("With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas "
+     "was burned? Make it a live BI Components dashboard I can propose to the gallery.", "eco2mix-national-realtime",
+     ("search_sources", "query", "bi_components_reference", "save_artifact")),
+    ("With Open Data Analytics, which European countries increased their share of renewable energy the most between "
+     "2015 and 2025?", "eurostat-renewables-share", ("search_sources", "query")),
 ]
+# A result of the second prompt (DVF Paris 2025, a closed year: it does not change), computed with query
+GUIDE_RESULT = ("For apartments sold in Paris in 2025, the median price is 14,146 €/m² in the 6th arrondissement and "
+                "8,033 €/m² in the 19th; in the 19th and 20th, large apartments sell for less per m² than small ones, "
+                "the reverse of the centre.")
+
+
+def guide_prompts(sources: dict[str, dict]) -> str:
+    """The prompts of the guide, each with its source and the tools it calls."""
+    items = []
+    for prompt, sid, tools in GUIDE_PROMPTS:
+        if sid not in sources:
+            continue
+        calls = ", ".join(f"<code>{t}</code>" for t in tools)
+        items.append(f'<li><p>&ldquo;{E(prompt)}&rdquo;</p><span class="src"><a href="/sources/{sid}/">'
+                     f'{E(short_source(sources[sid]["title"]))}</a> &middot; {calls}</span></li>')
+    return '<ul class="asks" id="try">\n' + "\n".join(items) + "\n</ul>"
 
 
 def use_in_claude(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     """The guide: add the connector, ask, propose a dashboard; ChatGPT in one line; a short FAQ."""
-    asks = "\n".join(
-        f'<li><p>&ldquo;{E(q)}&rdquo;</p><a class="src" href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a></li>'
-        for q, sid in GUIDE_QUESTIONS if sid in sources)
     body = f"""<div class="wrap page prose guide-page">
 <h1>Use it in Claude</h1>
 <p class="lede">Add one connector to Claude, ask a question about public data, get figures and a live dashboard, then
 propose it to this gallery. No account, no key, no GitHub.</p>
+<p>{E(CONNECTOR_VALUE)}</p>
+<p><strong>Try these</strong>, once the connector is added (<a href="#add">step 1</a>). {E(NAME_IT)}</p>
+{guide_prompts(sources)}
 <nav class="toc" aria-label="On this page"><a href="#add">1. Add the connector</a><a href="#ask">2. Ask about open data</a><a href="#promote">3. Promote it in the gallery</a><a href="#chatgpt">ChatGPT</a><a href="#faq">Questions</a></nav>
 
 <h2 id="add">1. Add the connector</h2>
@@ -1020,12 +1053,16 @@ the organization settings, then each member connects it from their own <strong>C
 <a href="{CLAUDE_CONNECTORS}">Use connectors to extend Claude's capabilities</a> for turning connectors on and off.</p>
 
 <h2 id="ask">2. Ask about open data</h2>
-<p>Ask in plain words. These questions are answered by the {len(sources)} <a href="/sources/">sources of the catalog</a>:</p>
-<ul class="asks">
-{asks}
-</ul>
-<p>For anything else, Claude looks for an open dataset on the web (a public CSV, Parquet or JSON file) and reads it
-the same way.</p>
+<p>Ask in plain words, and <strong>name the connector</strong>: &ldquo;With Open Data Analytics, &hellip;&rdquo;.
+Without it, Claude may answer from a web search, which is fine for figures already published but does not compute
+anything on the data. Ask for what only the data can give: a computation on the raw files of the
+{len(sources)} <a href="/sources/">sources of the catalog</a> (a median by group, a comparison, a join of two
+tables), the latest values of a live feed, a live dashboard, or a proposal to the gallery. The prompts at the
+<a href="#try">top of this page</a> are examples.</p>
+<p>A result of the second one, computed by Claude with <code>query</code>: {E(GUIDE_RESULT)} (DVF, Licence Ouverte).</p>
+<p>For other topics, Claude looks for an open dataset on the web (a public CSV, Parquet or JSON file) and reads it
+the same way, with <code>query</code>. <code>search_sources</code> also lists the gallery dashboards built on each
+source: a starting point for your own.</p>
 <p><strong>What Claude does</strong>, with the tools of the connector:</p>
 <ul>
 <li><code>search_sources</code> finds the datasets of the catalog, with their columns, licence and attribution;</li>
@@ -1034,8 +1071,9 @@ the same way.</p>
 <li><code>run_queries</code> is called by the dashboard itself, not by Claude, to read the tables of the catalog.</li>
 </ul>
 <p><strong>What you get.</strong> An answer with figures read from the data, its source and licence named. Ask for a
-dashboard and Claude writes a Claude artifact: a live page whose charts query the catalog through the connector each
-time it is opened. A live dashboard reads the tables of the catalog only; data found on the web can join the catalog
+<strong>BI Components dashboard</strong> and Claude writes an HTML page artifact whose charts query the catalog through
+the connector each time it is opened. Only such a page can be proposed to the gallery: Claude's built-in data or
+dashboard artifacts cannot. A live dashboard reads the tables of the catalog only; data found on the web can join the catalog
 when you propose the dashboard.</p>
 {user_shot("conversation", "A conversation with the connector in Claude.")}
 {guide_dashboard(artifacts)}
@@ -1322,6 +1360,9 @@ proposal is a pull request on {REPO_URL}, reviewed by a person before it is publ
 - [MCP server]({MCP_URL}): remote MCP server, no account and no key; its tools: search_sources, query,
   bi_components_reference, run_queries, save_artifact
 - [Use in Claude]({SITE_URL}/use-in-claude/): step-by-step guide: add the connector, ask about open data, propose a dashboard
+- What it adds to web search: computations with DuckDB on the full files of the catalog, live feeds read when asked,
+  a dashboard that stays live in a Claude artifact, and proposals to the gallery. Name the connector in a request
+  ("With Open Data Analytics, ..."), or an assistant may just search the web
 
 ## About
 

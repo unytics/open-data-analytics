@@ -113,7 +113,8 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   to a pull request labelled `artifact`); linked from the hero and the footer.
 - **The guide to the connector** (`/use-in-claude/`, `use_in_claude` of `build_site.py`): add the connector in
   Claude (the steps, who may add it on each plan, how to turn it on in a conversation, links to the Claude Help Center
-  rather than a copy of it), questions the catalog answers, the tools of the server, what `save_artifact` really does
+  rather than a copy of it), four prompts that need the connector (`GUIDE_PROMPTS`: each names it, computes on a
+  source of the catalog, and was run with `query` first; no figure of a live source), the tools of the server, what `save_artifact` really does
   (pull request labelled `artifact`, `ci`, review, publication; no GitHub account; what is public), one line on
   ChatGPT, a short FAQ. Linked from the header ("Use in Claude"), the hero, "Use it in Claude" of the gallery, Vision
   and How it works. Captures, in `static/use-in-claude/` (copied to `/use-in-claude/`):
@@ -346,8 +347,23 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
 ### Add the connector in Claude
 
 Settings → Connectors → Add custom connector: name **Open Data Analytics**, URL `https://opendata.unytics.io/mcp`
-(no authentication). Then ask a question on open data; for a live dashboard the artifact declares the capability
-the reference describes, with the connector's name. Other MCP clients use the same URL (streamable HTTP).
+(no authentication). Then ask a question on open data and name the connector, or Claude may just search the web.
+Claude can already answer many questions with web search; the connector adds computations with DuckDB on the full
+files of the catalog, live feeds read when asked, a dashboard that stays live in a Claude artifact, and proposals to
+the gallery. For example:
+
+- "With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France
+  right now, by region?" (`search_sources`, `query`)
+- "Using the Open Data Analytics connector, give me the median price per m² of apartments sold in Paris in 2025 by
+  arrondissement, comparing small (under 30 m²) and large (80 m² or more) ones, then build a live BI Components dashboard."
+  (`search_sources`, `query`, `bi_components_reference`; the artifact calls `run_queries`)
+- "With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas was
+  burned? Make it a live BI Components dashboard I can propose to the gallery." (the same, then `save_artifact` once you agree)
+- "With Open Data Analytics, which European countries increased their share of renewable energy the most between 2015
+  and 2025?" (`search_sources`, `query`)
+
+For a live dashboard the artifact declares the capability the reference describes, with the connector's name. Other
+MCP clients use the same URL (streamable HTTP).
 
 Claude shows the name typed when the connector was added (rename it there to change it), not the one of the server.
 For the logo of a custom connector it does not read the server's `icons` today
