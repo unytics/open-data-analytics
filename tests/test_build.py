@@ -34,7 +34,8 @@ def test_csp_allows_only_the_hosts_the_page_reads():
     assert connect.split()[1:] == ["'self'", "https://cdn.jsdelivr.net", "https://extensions.duckdb.org",
                                    "https://earthquake.usgs.gov"]
     assert "unsafe-eval" not in csp.replace("wasm-unsafe-eval", "")
-    assert "script-src https://cdn.jsdelivr.net 'wasm-unsafe-eval'" in csp
+    # 'self' for assets/theme.js only: the validator refuses any other script, and inline ones
+    assert "script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'" in csp
     assert "'unsafe-inline'" not in next(d for d in csp.split("; ") if d.startswith("script-src"))
 
 

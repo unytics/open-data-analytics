@@ -13,9 +13,10 @@ SOURCES_DIR = ROOT / "sources"
 ARTIFACTS_DIR = ROOT / "artifacts"
 DATA_DIR = ROOT / "data"
 
-# The one version of BI Components that artifacts may load. Bump it here, in every artifact and in
-# scripts/bi-components.manifest.json (copied from the npm package) together.
-BI_COMPONENTS_VERSION = "1.12.0"
+# The one version of BI Components that artifacts may load, and that the MCP server (mcp/) tells models to write.
+# Bump it with `python scripts/bump_bi_components.py <version>`: this constant, the script and stylesheet lines of
+# every artifact and scripts/bi-components.tags.json (from the npm package) change together.
+BI_COMPONENTS_VERSION = "1.13.0"
 BI_COMPONENTS_BASE = f"https://cdn.jsdelivr.net/npm/bi-components@{BI_COMPONENTS_VERSION}/dist/"
 BI_COMPONENTS_SCRIPT = BI_COMPONENTS_BASE + "bi-components.js"
 BI_COMPONENTS_CSS = BI_COMPONENTS_BASE + "layout.css"
@@ -57,6 +58,13 @@ def browser_urls(source_id: str, source: dict) -> dict[str, str]:
     if source.get("original_url"):
         urls[source["original_url"]] = source.get("format", "")
     return urls
+
+
+def table_name(source_id: str) -> str:
+    """The name a page and an SQL query give the table of a source: its id with underscores (owid-co2 ->
+    owid_co2), since a table name of BI Components is a plain SQL identifier. <source-table name="..."> of the
+    gallery and table="..." of a Claude artifact both use it."""
+    return source_id.replace("-", "_")
 
 
 def host_of(url: str) -> str:

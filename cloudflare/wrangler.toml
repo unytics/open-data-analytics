@@ -1,0 +1,12 @@
+# The Worker of opendata.unytics.io/mcp (worker.js), deployed by deploy.sh, which .github/workflows/deploy-worker.yml
+# and the end of .github/workflows/deploy-mcp.yml run. The URL of the Cloud Run service is given at deploy time:
+#   wrangler deploy --var MCP_ORIGIN:https://opendata-mcp-....run.app
+name = "opendata-mcp-router"
+main = "worker.js"
+# 2025-04-02 or later: the cf options of fetch() (NO_EDGE_CACHE in worker.js) take precedence over the cache rules of the zone
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [
+  # /mcp and everything under it; the Worker passes any other path of this pattern (/mcpfoo) on to GitHub Pages
+  { pattern = "opendata.unytics.io/mcp*", zone_name = "unytics.io" },
+]

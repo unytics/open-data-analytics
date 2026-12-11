@@ -129,6 +129,37 @@ class Page(HTMLParser):
         self.others.append(f"declaration {data[:30]}")
 
 
+# Light or dark is the reader's choice, kept by the gallery: the build writes <html data-theme="light"> and the
+# light/dark button of the footer switches it (BI Components follow data-theme through Canvas and CanvasText). A page
+# that paints html or body itself stays white around components that turned dark, and one that sets data-theme
+# itself overrides the reader. Its font is Inter, from bi-components.js.
+PAGE_SELECTOR_RE = re.compile(r"^(html|body|:root)(?![\w-])[^\s>+~]*$", re.I)
+PAGE_COLOR_PROPS = {"color", "background", "background-color", "background-image"}
+PAGE_FONT_PROPS = {"font", "font-family"}
+
+
+def page_style_errors(css: str, where: str, selector: str | None = None) -> list[str]:
+    """Colours, backgrounds and fonts set on html, body or :root, in a <style> (selector None) or in the style=""
+    of <html> or <body> (selector given)."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    blocks = [(selector, css)] if selector else re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    errors = []
+    for selectors, declarations in blocks:
+        targets = [sel.strip() for sel in selectors.split(",") if PAGE_SELECTOR_RE.match(sel.strip())]
+        if not targets:
+            continue
+        for declaration in declarations.split(";"):
+            prop = declaration.split(":", 1)[0].strip().lower()
+            if prop in PAGE_COLOR_PROPS:
+                errors.append(f"{where} sets {prop} on {', '.join(targets)}: light or dark is the reader's choice (the"
+                              " button of the gallery switches data-theme, which BI Components follow); remove it, and write secondary text with"
+                              " color-mix(in srgb, CanvasText 65%, transparent) or the --bic-* variables")
+            elif prop in PAGE_FONT_PROPS:
+                errors.append(f"{where} sets {prop} on {', '.join(targets)}: bi-components.js gives the page its font"
+                              " (Inter); keep only sizes and margins")
+    return errors
+
+
 def check_url_value(value: str) -> str | None:
     cleaned = re.sub(r"[\x00-\x20]", "", value)
     if BAD_SCHEME_RE.match(cleaned):
@@ -183,6 +214,10 @@ def validate_html(html: str, meta: dict, sources: dict[str, dict], tags: dict[st
                 errors.append(f"{where} attribute {name} contains 'javascript'")
             if name in URL_ATTRS and check_url_value(value):
                 errors.append(f"{where} attribute {name} {check_url_value(value)}")
+            if name == "data-theme":
+                errors.append(f"{where} data-theme is not allowed: light or dark is the reader's choice, set by the"
+                              " gallery (the build writes data-theme=\"light\" and the button of the footer switches it)")
+                continue
             if name.startswith(("aria-", "data-")) and not name.startswith("data-pagefind"):
                 continue
             if name in GLOBAL_ATTRS:
@@ -218,6 +253,10 @@ def validate_html(html: str, meta: dict, sources: dict[str, dict], tags: dict[st
                 errors.append(f"{where} inline scripts are not allowed")
         if tag == "style" and CSS_FORBIDDEN_RE.search(page.raw.get(index, "")):
             errors.append(f"{where} @import, url() and other external or scripted CSS are not allowed")
+        if tag == "style":
+            errors += page_style_errors(page.raw.get(index, ""), where)
+        if tag in ("html", "body") and values.get("style"):
+            errors += page_style_errors(values["style"], where, selector=tag)
         if tag == "a" and "href" in values:
             href = values["href"].strip()
             if re.match(r"^[a-z][a-z0-9+.-]*:", href, re.I) and not re.match(r"^(https?|mailto):", href, re.I):
@@ -307,10 +346,13 @@ def validate_source(sid: str, source: dict) -> list[str]:
         for key in ("mirror_sql", "mirror_refreshed"):
             if key in source:
                 errors.append(f"{where}: {key} without mirror")
+        # A source added by save_artifact that browsers cannot read as it is: its pull request is labelled
+        # needs-mirror, and this check stays red until a maintainer adds data/<id>.parquet
         if source.get("cors") is not True:
-            errors.append(f"{where}: without a mirror, the original must be readable by browsers (cors: true)")
+            errors.append(f"{where}: needs mirror: without a mirror, the original must be readable by browsers"
+                          " (cors: true); add data/<id>.parquet with mirror_sql (scripts/refresh_mirrors.py)")
         if source.get("format") == "csv.gz":
-            errors.append(f"{where}: BI Components {BI_COMPONENTS_VERSION} cannot read csv.gz: add a mirror")
+            errors.append(f"{where}: needs mirror: BI Components {BI_COMPONENTS_VERSION} cannot read csv.gz: add a mirror")
     return errors
 
 
@@ -353,8 +395,15 @@ def validate_artifact(folder: Path, sources: dict[str, dict], tags: dict[str, se
     if errors:
         return errors
     meta = load_yaml(folder / "meta.yaml")
-    errors += validate_meta(aid, meta, sources)
     html = (folder / "index.html").read_text(encoding="utf-8")
+    return check_artifact(aid, meta, html, sources, tags)
+
+
+def check_artifact(aid: str, meta: dict, html: str, sources: dict[str, dict], tags: dict[str, set[str]]) -> list[str]:
+    """Errors of one artifact given as data: its meta.yaml (parsed) and its index.html. The files of the
+    repository go through here, and so does save_artifact of the MCP server (mcp/), before it opens a pull
+    request: one set of rules."""
+    errors = validate_meta(aid, meta, sources)
     errors += [f"artifacts/{aid}/index.html: {e}" for e in validate_html(html, meta, sources, tags)]
     return errors
 

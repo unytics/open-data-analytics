@@ -3,13 +3,16 @@
 //   node scripts/check_site.mjs [--site _site] [--screenshots dir]
 //
 // Fails on a console error (CSP included), a card whose thumbnail does not load, a search with no result,
-// or a source page that does not list its dashboards.
+// a source page that does not list its dashboards, or a theme that does not hold: in a browser that prefers dark,
+// the gallery is light, turns dark (page and cards) after a click on its light/dark button, and a source page and
+// an artifact opened next are dark too (scripts/theme_check.mjs).
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { readFile, stat, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { THEME_CHECK, checkThemeSwitch, themeProblems } from './theme_check.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -73,6 +76,27 @@ if (SHOTS && sourceDirs.length) {
   await page.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'networkidle' });
   await page.screenshot({ path: join(SHOTS, 'source.png'), fullPage: true });
 }
+
+// Light by default whatever the browser prefers, dark after the switch, and the choice kept from page to page
+const themed = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark' });
+themed.on('console', m => { if (m.type() === 'error') problems.push(`console error on ${themed.url()}: ${m.text().slice(0, 300)}`); });
+await themed.goto(base + '/', { waitUntil: 'load' });
+problems.push(...await checkThemeSwitch(themed, '.card', 'gallery'));
+if (SHOTS) await themed.screenshot({ path: join(SHOTS, 'gallery-dark.png'), fullPage: false });
+if (sourceDirs.length) {
+  await themed.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'load' });
+  problems.push(...themeProblems(await themed.evaluate(THEME_CHECK, '.card'), 'dark', 'a source page after the switch'));
+}
+const firstArtifact = (await readdir(join(SITE, 'artifacts'), { withFileTypes: true })).find(d => d.isDirectory())?.name;
+if (firstArtifact) {
+  await themed.goto(`${base}/artifacts/${firstArtifact}/`, { waitUntil: 'load' });
+  const theme = await themed.evaluate(() => document.documentElement.getAttribute('data-theme'));
+  if (theme !== 'dark') problems.push(`artifact ${firstArtifact} after the switch: data-theme="${theme}"`);
+  await themed.click('[data-oda-theme-toggle]');  // and back to light, from the footer of the artifact
+  const back = await themed.evaluate(() => [document.documentElement.getAttribute('data-theme'), localStorage.getItem('oda-theme')]);
+  if (back.join() !== 'light,light') problems.push(`the button of artifact ${firstArtifact} does not switch back to light: ${back}`);
+}
+await themed.close();
 
 await browser.close();
 server.close();

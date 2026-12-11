@@ -49,8 +49,9 @@ E = html.escape
 def artifact_csp(meta: dict, sources: dict[str, dict], page: str) -> str:
     """The policy of one artifact page.
 
-    Scripts: jsDelivr only (BI Components, then the DuckDB-WASM, ECharts and SSF modules it imports), no inline
-    script, and 'wasm-unsafe-eval' to compile DuckDB's WebAssembly. DuckDB runs in a worker created from a
+    Scripts: jsDelivr (BI Components, then the DuckDB-WASM, ECharts and SSF modules it imports), the site itself
+    for /assets/theme.js (the light/dark switch the build adds), no inline script, and 'wasm-unsafe-eval' to compile
+    DuckDB's WebAssembly. DuckDB runs in a worker created from a
     blob: URL, which inherits this policy. Connections: the site itself (mirrors in /data/), jsDelivr (the
     .wasm files), extensions.duckdb.org (the Parquet extension) and the hosts of the original files the page
     reads, nothing else.
@@ -63,7 +64,9 @@ def artifact_csp(meta: dict, sources: dict[str, dict], page: str) -> str:
     connect = " ".join(["'self'", JSDELIVR, DUCKDB_EXTENSIONS, *sorted(set(hosts))])
     return "; ".join([
         "default-src 'none'",
-        f"script-src {JSDELIVR} 'wasm-unsafe-eval'",
+        # 'self': /assets/theme.js of the site, the light/dark switch (an artifact may load no script of its own:
+        # the validator allows bi-components.js only)
+        f"script-src 'self' {JSDELIVR} 'wasm-unsafe-eval'",
         "worker-src blob:",
         f"connect-src {connect}",
         f"style-src 'self' 'unsafe-inline' {JSDELIVR}",
@@ -85,22 +88,77 @@ GALLERY_CSP = "; ".join([
     "form-action 'none'",
 ])
 
+# --- Light and dark ---------------------------------------------------------------------------------------------
+#
+# Every page of the site is light by default, for everyone, whatever the browser prefers: the build writes
+# <html data-theme="light">, which layout.css of BI Components follows (color-scheme), and so does the CSS of the
+# gallery. A button in the header of the gallery and in the footer of each artifact switches to dark; theme.js,
+# served by the site (no inline script), keeps the choice in localStorage, shared by every page of the gallery, and
+# applies it from <head>, before the first paint.
+
+THEME_KEY = "oda-theme"
+THEME_JS = f"""// The light/dark switch of the gallery (scripts/build_site.py). Loaded in <head> without defer: the stored
+// choice is applied before the first paint. Light by default, for everyone.
+(function () {{
+  var KEY = '{THEME_KEY}';
+  var root = document.documentElement;
+  function stored() {{ try {{ return localStorage.getItem(KEY); }} catch (e) {{ return null; }} }}
+  function apply(theme) {{
+    root.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+    var buttons = document.querySelectorAll('[data-oda-theme-toggle]');
+    for (var i = 0; i < buttons.length; i++) {{
+      var dark = root.getAttribute('data-theme') === 'dark';
+      buttons[i].setAttribute('aria-pressed', dark ? 'true' : 'false');
+      buttons[i].textContent = dark ? buttons[i].getAttribute('data-light-label') : buttons[i].getAttribute('data-dark-label');
+    }}
+  }}
+  apply(stored());
+  document.addEventListener('DOMContentLoaded', function () {{
+    apply(root.getAttribute('data-theme'));
+    document.addEventListener('click', function (event) {{
+      var button = event.target.closest && event.target.closest('[data-oda-theme-toggle]');
+      if (!button) return;
+      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      try {{ localStorage.setItem(KEY, next); }} catch (e) {{}}
+      apply(next);
+    }});
+  }});
+}})();
+"""
+
+
+def theme_button(lang: str = "en") -> str:
+    fr = lang == "fr"
+    dark, light = ("Mode sombre", "Mode clair") if fr else ("Dark mode", "Light mode")
+    return (f'<button type="button" class="oda-theme" data-oda-theme-toggle aria-pressed="false" '
+            f'data-dark-label="{dark}" data-light-label="{light}">{dark}</button>')
+
+
+THEME_BUTTON_CSS = """.oda-theme{font:inherit;font-size:13px;line-height:1.2;padding:4px 10px;border-radius:999px;cursor:pointer;
+color:inherit;background:transparent;border:1px solid color-mix(in srgb,CanvasText 25%,transparent)}
+.oda-theme:hover{background:color-mix(in srgb,CanvasText 8%,transparent)}"""
+
+
 # --- Styles ---------------------------------------------------------------------------------------------------
 
 FOOTER_CSS = f"""
 @font-face{{font-family:Inter;src:url("{INTER}") format("woff2");font-weight:100 900;font-display:swap}}
-.oda-footer{{margin:40px 0 0;padding:18px 0 4px;border-top:1px solid #e3e6ea;font:13px/1.55 Inter,system-ui,sans-serif;color:#4a5361;max-width:110ch}}
+.oda-footer{{margin:40px 0 0;padding:18px 0 4px;border-top:1px solid color-mix(in srgb,CanvasText 15%,transparent);font:13px/1.55 Inter,system-ui,sans-serif;color:color-mix(in srgb,CanvasText 70%,transparent);max-width:110ch}}
 .oda-footer p{{margin:0 0 8px}}
 .oda-footer a{{color:inherit}}
 .oda-footer ul{{margin:0 0 8px;padding-left:1.2em}}
-.oda-footer .oda-nav{{display:flex;flex-wrap:wrap;gap:6px 18px}}
+.oda-footer .oda-nav{{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}}
+{THEME_BUTTON_CSS.replace("{", "{{").replace("}", "}}")}
 """
 
 SITE_CSS = f"""
 @font-face{{font-family:Inter;src:url("{INTER}") format("woff2");font-weight:100 900;font-display:swap}}
-:root{{--ink:#14181f;--muted:#5b6472;--rule:#e3e6ea;--panel:#f6f7f9;--accent:#2563eb}}
+/* Light by default, dark when <html data-theme="dark"> (theme.js): system colours follow color-scheme */
+:root{{color-scheme:light}}
+:root[data-theme="dark"]{{color-scheme:dark}}
+:root{{--ink:CanvasText;--muted:color-mix(in srgb,CanvasText 64%,Canvas);--rule:color-mix(in srgb,CanvasText 14%,Canvas);--panel:color-mix(in srgb,CanvasText 4%,Canvas);--accent:light-dark(#2563eb,#8ab4ff)}}
 *{{box-sizing:border-box}}
-body{{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;color:var(--ink);background:#fff}}
+body{{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;color:var(--ink);background:Canvas}}
 a{{color:var(--accent)}}
 .wrap{{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}}
 header.site{{border-bottom:1px solid var(--rule)}}
@@ -114,8 +172,8 @@ h2{{font-size:22px;letter-spacing:-.01em;margin:36px 0 12px}}
 .lede{{max-width:70ch;color:var(--muted);margin:0 0 24px;font-size:17px}}
 .search{{margin:0 0 28px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:22px;margin:0 0 40px}}
-.card{{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:#fff;transition:box-shadow .15s}}
-.card:hover{{box-shadow:0 4px 18px rgba(20,24,31,.10)}}
+.card{{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:Canvas;transition:box-shadow .15s}}
+.card:hover{{box-shadow:0 4px 18px color-mix(in srgb,CanvasText 12%,transparent)}}
 .card a.thumb{{display:block;aspect-ratio:16/10;background:var(--panel);border-bottom:1px solid var(--rule)}}
 .card img{{display:block;width:100%;height:100%;object-fit:cover;object-position:top}}
 .card .body{{padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1}}
@@ -137,7 +195,9 @@ code{{font-size:.9em;background:var(--panel);padding:1px 4px;border-radius:4px}}
 pre{{background:var(--panel);padding:12px;border-radius:8px;overflow-x:auto;font-size:13px}}
 footer.site{{border-top:1px solid var(--rule);margin-top:48px;font-size:14px;color:var(--muted)}}
 footer.site .wrap{{padding-top:18px;padding-bottom:28px}}
-.pagefind-ui{{--pagefind-ui-font:Inter,system-ui,sans-serif;--pagefind-ui-primary:var(--accent);--pagefind-ui-border-radius:8px;--pagefind-ui-scale:.9}}
+header.site .end{{display:flex;align-items:center;gap:18px;flex-wrap:wrap}}
+{THEME_BUTTON_CSS.replace("{", "{{").replace("}", "}}")}
+.pagefind-ui{{--pagefind-ui-font:Inter,system-ui,sans-serif;--pagefind-ui-primary:var(--accent);--pagefind-ui-text:var(--ink);--pagefind-ui-background:Canvas;--pagefind-ui-border:var(--rule);--pagefind-ui-tag:var(--panel);--pagefind-ui-border-radius:8px;--pagefind-ui-scale:.9}}
 """
 
 # --- Pages ----------------------------------------------------------------------------------------------------
@@ -147,18 +207,20 @@ def layout(title: str, body: str, *, depth: int, head_extra: str = "", pagefind_
     root = "../" * depth
     pf = " data-pagefind-body" if pagefind_body else ""
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta http-equiv="Content-Security-Policy" content="{GALLERY_CSP}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
+<script src="{root}assets/theme.js"></script>
 <link rel="stylesheet" href="{root}assets/site.css">
 {head_extra}</head>
 <body>
 <header class="site"><div class="wrap">
 <a class="home" href="{root}">Open Data Analytics</a>
-<nav><a href="{root}">Gallery</a><a href="{root}sources/">Sources</a><a href="{REPO_URL}">GitHub</a><a href="{BI_URL}">BI Components</a></nav>
+<div class="end"><nav><a href="{root}">Gallery</a><a href="{root}sources/">Sources</a><a href="{REPO_URL}">GitHub</a><a href="{BI_URL}">BI Components</a></nav>
+{theme_button()}</div>
 </div></header>
 <main class="wrap"{pf}>
 {body}
@@ -293,7 +355,7 @@ def artifact_footer(aid: str, meta: dict, sources: dict[str, dict]) -> str:
 <p><strong>{t['about']}.</strong> <span data-pagefind-meta="description">{E(meta['description'])}</span></p>
 <p><strong>{t['sources']}</strong></p>
 <ul>{''.join(items)}</ul>
-<p class="oda-nav"><a href="../../">{t['gallery']}</a><a href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a><span>{t['built']} <a href="{BI_URL}">BI Components</a> {BI_COMPONENTS_VERSION}</span></p>
+<p class="oda-nav"><a href="../../">{t['gallery']}</a><a href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a><span>{t['built']} <a href="{BI_URL}">BI Components</a> {BI_COMPONENTS_VERSION}</span>{theme_button(meta.get('lang', 'en'))}</p>
 <span hidden data-pagefind-filter="type">Dashboard</span>
 <span hidden data-pagefind-meta="image">/artifacts/{E(aid)}/thumbnail.png</span>
 <span hidden data-pagefind-meta="title">{E(meta['title'])}</span>
@@ -305,9 +367,12 @@ def build_artifact(aid: str, meta: dict, sources: dict[str, dict]) -> str:
     """The artifact as written, with the CSP first in <head> and the attribution footer at the end of <body>."""
     page = (ARTIFACTS_DIR / aid / "index.html").read_text(encoding="utf-8")
     csp = f'<meta http-equiv="Content-Security-Policy" content="{artifact_csp(meta, sources, page)}">'
-    page, n = re.subn(r"<head>", "<head>\n" + csp, page, count=1, flags=re.I)
+    page, n = re.subn(r"<head>", "<head>\n" + csp + '\n<script src="../../assets/theme.js"></script>', page, count=1, flags=re.I)
     if n != 1:
         raise SystemExit(f"artifacts/{aid}/index.html has no <head>")
+    page, n = re.subn(r"<html\b", '<html data-theme="light"', page, count=1, flags=re.I)
+    if n != 1:
+        raise SystemExit(f"artifacts/{aid}/index.html has no <html>")
     page = re.sub(r"</head>", f"<style>{FOOTER_CSS}</style>\n</head>", page, count=1, flags=re.I)
     page, n = re.subn(r"<body([^>]*)>", r"<body\1 data-pagefind-body>", page, count=1, flags=re.I)
     if n != 1:
@@ -345,6 +410,7 @@ def build(out: Path) -> None:
         shutil.copytree(DATA_DIR, out / "data")
     write(out / "assets" / "site.css", SITE_CSS)
     write(out / "assets" / "search.js", SEARCH_JS)
+    write(out / "assets" / "theme.js", THEME_JS)
     for aid, meta in artifacts.items():
         write(out / "artifacts" / aid / "index.html", build_artifact(aid, meta, sources))
         thumb = ARTIFACTS_DIR / aid / "thumbnail.png"
