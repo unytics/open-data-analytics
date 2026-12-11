@@ -338,7 +338,8 @@ def test_structured_data_of_the_pages(tmp_path):
         assert ds["url"] == build_site.SITE_URL + path and ds["@id"] == ds["url"] + "#dataset"
         assert ds["license"] == s["licence_url"] and ds["license"].startswith("https://")
         assert ds["creator"] == {"@type": "Organization", "name": s["publisher"]} and ds["isAccessibleForFree"] is True
-        assert ds["isBasedOn"] == s["homepage"]
+        # isBasedOn: the file of the publisher, not its page
+        assert ds["isBasedOn"] == s["original_url"] == ds["distribution"][0]["contentUrl"]
         # sameAs: the page of the dataset at its publisher, an absolute https address
         assert ds["sameAs"] == s["homepage"] and ds["sameAs"].startswith("https://") and ds["sameAs"] != ds["url"]
         files = ds["distribution"]
