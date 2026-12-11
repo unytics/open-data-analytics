@@ -1,7 +1,7 @@
 // The routing of the Worker of opendata.unytics.io/mcp (cloudflare/worker.js): node --test tests/worker.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { NO_EDGE_CACHE } from '../cloudflare/worker.js';
+import worker, { NO_EDGE_CACHE, EDGE_CACHE_COUNTS } from '../cloudflare/worker.js';
 
 const ORIGIN = 'https://opendata-mcp-123.europe-west1.run.app';
 
@@ -101,4 +101,34 @@ test('without MCP_ORIGIN, /mcp answers 503 and the site still works', async () =
   assert.equal(forwarded.length, 0);
   const site = await call('https://opendata.unytics.io/mcpx', { env: {} });
   assert.equal(site.forwarded.length, 1);
+});
+
+test('/api/ goes to the server too; other paths of its route go to the site', async () => {
+  for (const [from, to] of [
+    ['https://opendata.unytics.io/api/artifacts/co2-emissions-world/vote', `${ORIGIN}/api/artifacts/co2-emissions-world/vote`],
+    ['https://opendata.unytics.io/api/counts?x=1', `${ORIGIN}/api/counts`],
+  ]) {
+    const { forwarded } = await call(from, { method: from.endsWith('vote') ? 'POST' : 'GET', body: from.endsWith('vote') ? '{}' : undefined });
+    assert.equal(forwarded[0].url, to, from);
+  }
+  for (const url of ['https://opendata.unytics.io/apifoo', 'https://opendata.unytics.io/api']) {
+    const { forwarded, options } = await call(url);
+    assert.equal(forwarded[0].url, url, 'the static site');
+    assert.equal(options[0].cf, undefined);
+  }
+});
+
+test('GET /api/counts follows the Cache-Control of the server; every other answer of /api is never cached', async () => {
+  const upstream = () => new Response('{"artifacts":{}}', { headers: { 'Cache-Control': 'public, max-age=60, s-maxage=60' } });
+  const { response, options } = await call('https://opendata.unytics.io/api/counts', { upstream });
+  assert.deepEqual(options[0].cf, EDGE_CACHE_COUNTS);
+  assert.equal(response.headers.get('Cache-Control'), 'public, max-age=60, s-maxage=60');
+
+  const failing = () => new Response('{}', { status: 503, headers: { 'Cache-Control': 'public, max-age=60' } });
+  const { response: down } = await call('https://opendata.unytics.io/api/counts', { upstream: failing });
+  assert.equal(down.headers.get('Cache-Control'), 'no-store', 'an error is never kept');
+
+  const { response: vote, options: voteOptions } = await call('https://opendata.unytics.io/api/artifacts/x/vote', { method: 'POST', body: '{}', upstream });
+  assert.deepEqual(voteOptions[0].cf, NO_EDGE_CACHE, 'a POST bypasses the cache');
+  assert.equal(vote.headers.get('Cache-Control'), 'no-store');
 });
