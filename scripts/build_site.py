@@ -135,7 +135,8 @@ def site_csp(sources: dict[str, dict]) -> str:
     from a blob: URL, Pagefind in one of the site. Connections, from the Host only: the site (fragments, mirrors in /data/, Pagefind,
     and /api/: the votes, reports and counts of the gallery), jsDelivr (the .wasm files), extensions.duckdb.org (the
     Parquet extension) and the hosts of the original files of the catalog. challenges.cloudflare.com: the Turnstile
-    challenge of a vote or a report (its script, loaded at the click, and its frame).
+    challenge of a vote or a report (its script, loaded when the reader
+    points at or focuses a vote or report button, and its frame).
     """
     hosts = sorted({"https://" + host_of(s["original_url"]) for s in sources.values() if s.get("original_url")})
     connect = " ".join(["'self'", JSDELIVR, DUCKDB_EXTENSIONS, PLAUSIBLE, *hosts])
@@ -477,13 +478,14 @@ COMMUNITY_CSS = """
 .vote{position:relative;z-index:2;display:inline-flex;align-items:center;gap:5px;margin-left:auto;min-height:28px;padding:0 9px;border:1px solid var(--rule);border-radius:999px;background:var(--bg);color:var(--muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
 .vote:hover{border-color:var(--accent);color:var(--accent)}
 .vote[aria-pressed="true"]{border-color:var(--accent);background:var(--tint);color:var(--accent)}
-.vote[aria-busy="true"]{opacity:.6;cursor:progress}
 .oda-actions .vote{min-height:36px;padding:0 12px;font-size:14px;margin-left:0}
 .sort{display:flex;gap:6px;align-items:center}
 .sort[hidden]{display:none}
 .results-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-.challenge{position:relative;z-index:3;margin:6px 0}
+.challenge{position:relative;z-index:3}
+.challenge.interactive{margin:6px 0}
 .challenge:empty{display:none}
+.vote-note{font-size:12px;color:var(--muted)}
 .report{font-size:13px;color:var(--muted);margin:10px 0 0}
 .report summary{cursor:pointer;display:inline-block;text-decoration:underline;text-underline-offset:2px}
 .report-box{display:grid;gap:8px;max-width:420px;margin-top:8px}

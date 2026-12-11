@@ -45,3 +45,6 @@ Rules:
   names), `firestore.py`. The site writes its controls only with ODA_TURNSTILE_SITE_KEY and shows them only once
   /api/counts answers. Check: `node scripts/check_community.mjs` on a site built with a test key (ci.yml).
 - `main` is protected: work on a branch, open a pull request; the required check is the `ci` job.
+- `ci.yml` checks a pull request that changes only `artifacts/<id>/`, `sources/<id>.yaml` or `data/<id>.parquet` on
+  the dashboards it touches only (`scripts/ci_scope.py`); any other change runs the full suite, as main does. Label
+  `needs-mirror`: `validate.py --pending-mirror` reports "needs mirror" as waiting for the maintainer, not as an error.

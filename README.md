@@ -432,8 +432,13 @@ still a pull request reviewed by a person.
   page. They are written only when the build has the site key of the Turnstile widget (`ODA_TURNSTILE_SITE_KEY`,
   from the secret `TURNSTILE_SITE_KEY` set by Terraform), hidden, and shown only once `GET /api/counts` answers: if
   the API does not answer, the gallery is exactly as without them. The challenge (Cloudflare Turnstile, managed mode:
-  a checkbox only when Cloudflare asks for one) is loaded at the first vote or report, never before. The CSP allows
-  `https://challenges.cloudflare.com` (script and frame); `/api/` is the site itself.
+  a checkbox only when Cloudflare asks for one) is loaded when the reader shows the intent to vote or report (points
+  at, focuses or touches a vote button or the Send button of a report), never at the display of a page: most readers
+  never vote, and a token expires after 300 s. Its token is then ready before the click (a challenge takes 2 to 3 s);
+  a token serves once, a new one is prepared after use. A vote is optimistic: the button and its count change at the
+  click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
+  again), or come back with a discreet note. The CSP allows `https://challenges.cloudflare.com` (script and frame);
+  `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
   `GET /api/counts` (votes, reports and `hidden` of every published artifact; kept 60 s at the
   edge by the Worker, sent to browsers with `Cache-Control: no-cache`: the Browser Cache TTL of the zone, 2 h,
@@ -442,7 +447,10 @@ still a pull request reviewed by a person.
   `personal-data`, `offensive`, `spam`, `other`). Every POST needs the answer of the challenge (`token`), checked
   with Cloudflare (siteverify, hostname and action) before anything is written; POSTs are never cached. Limits per
   address (10 a minute) and for everyone (300 a minute); CORS: `https://opendata.unytics.io` only, a POST from
-  another origin is refused. Without the Turnstile secret key or the database, `/api/` answers 503.
+  another origin is refused. Without the Turnstile secret key or the database, `/api/` answers 503. A vote costs one
+  call to siteverify and one Firestore commit, on HTTPS connections kept open between requests
+  (`mcp/oda_mcp/keepalive.py`), with the access token of the metadata server kept until it expires; its answer has a
+  `Server-Timing` header (`verify`, `store`, `total`, in ms), also written to the logs.
 - **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, meant to be reused by BI Components:
   `save_version(id?, content) -> (id, n)`, `list_versions(id)`, `get(id, n?)`, `promote(id, n) -> pull request`,
   `mark(id, n, published|rejected, commit_sha?)`, `vote(id, fingerprint)`, `report(id, fingerprint, reason)`,

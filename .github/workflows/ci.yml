@@ -1,15 +1,29 @@
-# Checks every pull request and every push: the catalog and the artifacts validate, the tests pass, every
+# Checks every pull request and every push. The job is named "ci": it is the required status check of the main branch
+# (ruleset protect-main, in unytics/terraform), so it always runs and ends green or red, whatever the scope below.
+#
+# Full suite (push to main, run by hand, and any pull request that changes code: scripts/, mcp/, static/, tests/,
+# workflows, anything outside artifacts/ sources/ data/): the catalog and the artifacts validate, the tests pass, every
 # artifact renders in Chromium without error, in the sandboxed frame of the Host of the site (light by default, dark
 # after the switch), render.mjs still fails on a refused query, an unknown table or a script error (fixtures), the
-# sandbox holds (no network, no access to the page), the site builds with its search index, and the MCP server (mcp/) passes its tests, end to end included,
-# with its Docker image and the routing of its Cloudflare Worker, and the votes, sorting and reports of the gallery work
-# in a browser (check_community.mjs). The job is named "ci": it is the required status
-# check of the main branch. Nothing here deploys: see deploy.yml and deploy-mcp.yml
-# (the Worker is deployed by Terraform, in unytics/terraform).
+# sandbox holds (no network, no access to the page), the site builds with its search index, and the MCP server (mcp/)
+# passes its tests, end to end included, with its Docker image and the routing of its Cloudflare Worker, and the votes,
+# sorting and reports of the gallery work in a browser (check_community.mjs).
+#
+# Dashboards only (a pull request that changes only artifacts/<id>/, sources/<id>.yaml or data/<id>.parquet: those of
+# save_artifact, or a maintainer adding a mirror; scripts/ci_scope.py): the validation, the tests of the gallery, the
+# build, the render of the artifacts changed (or reading a source changed) only, and the check of the built site.
+#
+# needs-mirror: a pull request with this label adds a source that browsers cannot read as it is; only a maintainer can
+# add its mirror (data/<id>.parquet). Its "needs mirror" errors, and these only, do not fail the run: the summary of
+# the job and the comment of preview say that it waits for the maintainer; its dashboards are rendered from the
+# original all the same, a failure reported without failing. Without the label, and on main (and deploy.yml), the
+# error stays. Nothing here deploys: see deploy.yml (which renders every artifact) and deploy-mcp.yml.
 name: ci
 
 on:
   pull_request:
+    # labeled / unlabeled: the label needs-mirror changes what fails
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
   # By hand, on any branch (for instance one pushed by a workflow, whose pull request triggers nothing).
@@ -27,30 +41,83 @@ jobs:
     name: ci
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      pending: ${{ steps.scope.outputs.pending }}
+      pending_failed: ${{ steps.pending.outputs.failed }}
+    env:
+      NEEDS_MIRROR: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'needs-mirror') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge commit: HEAD^1 is the base, for scripts/ci_scope.py
+          fetch-depth: 2
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            mcp/requirements.txt
+      - name: Install (Python)
+        run: pip install -r requirements.txt
+      - name: Validate the catalog and the artifacts
+        id: validate
+        run: python scripts/validate.py $([ "$NEEDS_MIRROR" = true ] && echo --pending-mirror)
+      - name: Scope (full suite, or the dashboards changed only)
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          PENDING_SOURCES: ${{ steps.validate.outputs.pending_sources }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python scripts/ci_scope.py HEAD^1 --pending "$PENDING_SOURCES"
+          else
+            echo "scope=full" | tee -a "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
-      - name: Install
+      - name: Install (Node)
+        id: node
         run: |
-          pip install -r requirements.txt -r mcp/requirements.txt
           npm ci
-          npx playwright install --with-deps chromium
-      - name: Validate the catalog and the artifacts
-        run: python scripts/validate.py
+          echo "playwright=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache of the browsers of Playwright
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.node.outputs.playwright }}-chromium
+      # The system libraries of Chromium are already in the image of the runner (its Chrome): --with-deps spent
+      # minutes on fonts from a slow apt mirror. They are installed only if Chromium cannot start, and then without
+      # the apt repository of Microsoft (a 403 broke apt-get update), which they do not need.
+      - name: Install (Chromium)
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          [ "$CACHED" = true ] || npx playwright install chromium
+          if ! node -e "require('playwright').chromium.launch().then((b) => b.close())"; then
+            sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+            npx playwright install-deps chromium
+          fi
+      - name: Install (MCP server)
+        if: steps.scope.outputs.scope == 'full'
+        run: pip install -r mcp/requirements.txt
+      # test_repository_is_valid is the validation above: with needs-mirror, the step above already ran it
       - name: Tests
-        run: python -m pytest -q
+        env:
+          PENDING_SOURCES: ${{ steps.validate.outputs.pending_sources }}
+        run: python -m pytest -q $([ -n "$PENDING_SOURCES" ] && echo --deselect tests/test_validate.py::test_repository_is_valid)
       - name: Tests of the MCP server (tools, guards, save_artifact on a fake GitHub, end to end in Chromium)
+        if: steps.scope.outputs.scope == 'full'
         run: python -m pytest -q mcp/tests
       - name: Routing of the Cloudflare Worker (opendata.unytics.io/mcp)
+        if: steps.scope.outputs.scope == 'full'
         run: node --test tests/worker.test.mjs
       - name: Docker image of the MCP server
+        if: steps.scope.outputs.scope == 'full'
         run: docker build -q -f mcp/Dockerfile -t opendata-mcp:ci .
       # As deploy.yml once Terraform has written TURNSTILE_SITE_KEY: the vote, sort and report controls are in the pages
       # and every page asks /api/counts (the local servers of render.mjs and check_site.mjs answer it: test_api.mjs).
@@ -59,9 +126,34 @@ jobs:
         run: python scripts/build_site.py
         env:
           ODA_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
-      - name: Render every artifact (fails on any error, in the frame or in the Host) and capture the thumbnails
-        run: node scripts/render.mjs
+      - name: Render the artifacts (every one, or those changed; fails on any error, in the frame or in the Host) and capture the thumbnails
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+          ARTIFACTS: ${{ steps.scope.outputs.artifacts }}
+          PENDING: ${{ steps.scope.outputs.pending }}
+        run: |
+          if [ "$SCOPE" = full ]; then
+            [ -z "$PENDING" ] && exec node scripts/render.mjs
+            ARTIFACTS=$(ls artifacts | paste -sd, -)
+          fi
+          ready=$(echo "$ARTIFACTS" | tr , '\n' | grep -vxF -f <(echo "$PENDING" | tr , '\n') | paste -sd, - || true)
+          if [ -z "$ready" ]; then echo "No artifact to render here"; exit 0; fi
+          node scripts/render.mjs --only "$ready"
+      # needs-mirror: the dashboards that read a source without its mirror yet, from the original; a failure is reported
+      # (summary, comment of preview) and does not fail the run (--no-fail gives them the image of the site in _site/)
+      - name: Render the artifacts waiting for a mirror, from the original (reported, not failing)
+        id: pending
+        if: steps.scope.outputs.pending != ''
+        env:
+          PENDING: ${{ steps.scope.outputs.pending }}
+        run: |
+          echo "### Rendered from the original, waiting for the mirror by the maintainer" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/render.mjs --only "$PENDING" --no-fail --retries 0 | tee render-pending.log
+          failed=$(sed -n 's/^FAIL \([^ ]*\) .*/\1/p' render-pending.log | paste -sd, -)
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          [ -z "$failed" ] || echo "::warning::Not rendered from the original (waiting for the mirror by the maintainer): $failed"
       - name: render.mjs fails on broken artifacts, and the sandbox holds (fixtures)
+        if: steps.scope.outputs.scope == 'full'
         run: node --test tests/render.test.mjs
       - name: Upload the thumbnails
         if: always()
@@ -73,8 +165,11 @@ jobs:
       - name: Search index
         run: npx pagefind --site _site
       - name: Check the gallery, the search and the source pages
-        run: node scripts/check_site.mjs --screenshots site-screenshots
+        env:
+          EXCLUDE: ${{ steps.pending.outputs.failed }}
+        run: node scripts/check_site.mjs --screenshots site-screenshots $([ -n "$EXCLUDE" ] && echo --exclude "$EXCLUDE")
       - name: Votes, sorting and reports of the gallery (site built with a test Turnstile key, API simulated)
+        if: steps.scope.outputs.scope == 'full'
         run: |
           node scripts/check_community.mjs --site _site
       - name: Upload the screenshots of the site
@@ -106,6 +201,9 @@ jobs:
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # needs-mirror: the artifacts that read a source waiting for its mirror, and those of them not rendered
+      PENDING: ${{ needs.ci.outputs.pending }}
+      PENDING_FAILED: ${{ needs.ci.outputs.pending_failed }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
@@ -146,12 +244,20 @@ jobs:
             for id in $ids; do
               echo
               echo "**\`$id\`**, future page: https://opendata.unytics.io/artifacts/$id/"
+              if [[ ",$PENDING," == *",$id,"* ]]; then
+                echo
+                echo "> **Waiting for the mirror by the maintainer** (en attente du miroir par le mainteneur): this dashboard reads a source that browsers cannot read as it is (label \`needs-mirror\`). A maintainer adds its mirror (\`data/<id>.parquet\`) before the merge; nothing to do for the author, and the CI does not fail for this."
+                if [[ ",$PENDING_FAILED," == *",$id,"* ]]; then
+                  echo ">"
+                  echo "> Rendered from the original: it could not be read by the browser, so no thumbnail until the mirror is added (details in the summary of [the run]($RUN_URL))."
+                fi
+              fi
               if [ -f "pr-$PR/$id.png" ]; then
                 echo
                 echo "<img src=\"https://raw.githubusercontent.com/$REPO/$sha/pr-$PR/$id.png\" width=\"600\" alt=\"Thumbnail of $id\">"
               else
                 echo
-                echo "_No thumbnail: the render failed, see the run._"
+                [[ ",$PENDING_FAILED," == *",$id,"* ]] || echo "_No thumbnail: the render failed, see the run._"
               fi
             done
             echo
