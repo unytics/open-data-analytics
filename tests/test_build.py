@@ -141,8 +141,8 @@ def test_favicons_and_social_tags_on_every_page_of_the_host(tmp_path):
         assert tags["og:image"] == f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png"
     home = social(pages["/"].read_text())
     assert home["og:image"] == build_site.SITE_URL + "/og-image.png"
-    assert home["og:title"] == home["twitter:title"] == build_site.HEADLINE == "Open data, analyzed from your Claude or ChatGPT"
-    assert f'<h1 id="hero-title">{build_site.HEADLINE}</h1>' in pages["/"].read_text() and f"<title>{build_site.HEADLINE} | " in pages["/"].read_text()
+    assert home["og:title"] == home["twitter:title"] == build_site.HEADLINE == "Analyze open data from your Claude or ChatGPT"
+    assert '<h1 id="hero-title">Analyze open data from your <span class="nowrap">Claude or ChatGPT</span></h1>' in pages["/"].read_text() and f"<title>{build_site.HEADLINE} | " in pages["/"].read_text()
 
 
 def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
@@ -150,10 +150,12 @@ def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
     intro = out[out.index('<section class="hero"'):out.index("</section>")]
     for word in ("DuckDB", "BI Components", "HTML file", "browser"):
         assert word not in intro, word
-    assert '<a class="btn" href="#claude">Build your own from Claude</a>' in intro
+    assert '<a class="btn" href="#claude">Analyze open data from Claude</a>' in intro
     assert '<a class="btn ghost" href="/vision/">Our vision</a>' in intro
     assert 'href="/how-it-works/"' in intro and "reviewed" in intro
-    assert f'value="{build_site.MCP_URL}"' in intro and 'data-oda-copy="oda-mcp-url-top"' in intro
+    assert build_site.MCP_URL not in intro  # the address of the connector is in "Use it in Claude" (#claude)
+    claude = out[out.index('id="claude"'):]
+    assert f'value="{build_site.MCP_URL}"' in claude and 'data-oda-copy="oda-mcp-url"' in claude
     assert '<img src="/logo.svg"' in intro
     page = build_site.how_it_works(ARTIFACTS, SOURCES, CSP)
     assert "DuckDB-WASM" in page and build_site.BI_URL in page and build_site.MCP_URL in page and "data-pagefind-body" in page
