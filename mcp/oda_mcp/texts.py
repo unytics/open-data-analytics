@@ -6,30 +6,38 @@ from bi_components import components_reference
 
 from .repo import BI_COMPONENTS_SCRIPT, BI_COMPONENTS_VERSION, Repository, table_name
 
+# The identity of the server (serverInfo of initialize). CONNECTOR is also the name to give the connector in Claude.
+SERVER_NAME = "open-data-analytics"
 CONNECTOR = "Open Data Analytics"
+SERVER_VERSION = "1.1.0"
+DESCRIPTION = ("Search a curated catalog of open data, analyse it with DuckDB, build live dashboards with BI Components "
+               "and propose them to the public gallery of opendata.unytics.io.")
 
 
-def instructions(site_url: str) -> str:
-    return f"""Open Data Analytics: analyse open data with DuckDB, then make dashboards for the public gallery {site_url}.
+def icons(site_url: str) -> list[dict]:
+    """The icons of the server: the favicons of the site (static/), by absolute https address."""
+    site = site_url.rstrip("/")
+    return [
+        {"src": f"{site}/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"]},
+        {"src": f"{site}/apple-touch-icon.png", "mimeType": "image/png", "sizes": ["180x180"]},
+    ]
 
-How to work:
-1. Look in the catalog first: search_sources with the words of the question (a topic, a place, a publisher). It gives
-   each source its table name (owid_co2), columns, licence and attribution. The catalog is small and curated.
-2. When the catalog has nothing that answers, look on the internet (your web search) for an open dataset: a public
-   https file (CSV, Parquet, JSON) under an open licence (Licence Ouverte, CC BY, ODbL, public domain...), from its
-   publisher. Prefer files that browsers may read (CORS) and that are light (a few MB): they can be added to the
-   gallery as they are.
-3. Analyse with query: one DuckDB SELECT on the tables of the catalog (by table name), or on a public URL:
-   select * from read_csv_auto('https://...'). Look at the columns and a few rows first, then aggregate. Quote the
-   figures you read, never figures you guess, and name the source and its licence.
-4. Show what you found in the conversation yourself (your own charts, tables or text): this server has no tool that
-   draws in the conversation.
-5. Then, if a live dashboard would help, propose one: a Claude artifact written with BI Components. Call
-   bi_components_reference first (once per conversation): it gives the tags, the rules of the page and the tables.
-   The page reads the catalog through this connector (run_queries), with no source tag, so it only reads sources of
-   the catalog. Do not call run_queries yourself: the page calls it.
-6. Call save_artifact only when the person asks to publish the dashboard in the gallery. It opens a pull request
-   that a maintainer reviews; nothing is published before that. Give the person the address of the pull request.
+
+def instructions(site_url: str, repository: str) -> str:
+    return f"""Open Data Analytics: a curated catalog of open datasets, DuckDB on the server to analyse them (and any public https file), and a public gallery of live dashboards at {site_url}, written with BI Components. Anyone can propose a dashboard to the gallery from this conversation.
+
+Workflow:
+1. Find data. Call search_sources with the words of the question (topic, place, publisher). Each source comes with its table name (owid_co2), columns with units, licence, attribution and the gallery dashboards that already use it. If nothing fits, search the web for an open dataset from its publisher: a public https file (CSV, Parquet, JSON), no login, an open licence (Licence Ouverte, CC BY, CC0, ODbL, public domain). Prefer light files (a few MB) that browsers may read (CORS): the gallery can read them as they are.
+2. Explore and query. Call query: one read-only DuckDB statement on catalog tables (by table name) or on a URL, read_csv_auto('https://...'), read_parquet(...), read_json_auto(...). Start with DESCRIBE or a few rows, check units and coverage, then aggregate: at most 500 rows come back, 30 s per query. Quote only figures you read, with the source and its licence.
+3. Answer in the conversation first, with your own text, tables or charts: this server draws nothing in the conversation.
+4. Build a dashboard when it helps or the person asks. Call bi_components_reference once per conversation, then write a Claude artifact exactly as it says: the BI Components script line, components that read catalog tables by name or a <source-view>, no source tag. The artifact computes its figures by calling run_queries through this connector; it declares that capability with the connector's name as the person named it in Claude ("{CONNECTOR}" if they followed the setup guide; ask if unsure). Never call run_queries yourself. Show the artifact and check it with the person. A dashboard on a source outside the catalog cannot run in Claude before it is published: say so.
+5. Propose it to the gallery, only when the person asks or agrees. Before calling save_artifact, tell them it will be public. save_artifact checks the page against the rules of the gallery (it answers what to fix if refused: fix and call again), then opens a pull request on github.com/{repository} with the label `artifact` (plus `needs-mirror` when a new source cannot be read by browsers as it is). The CI of the repository checks the rules and renders the page in a browser; a maintainer reviews it; nothing is published or merged automatically. After the merge the page goes live at {site_url}/artifacts/<id>/. Give the person the pull request link and that future address; publication waits for the human review, with no set delay.
+
+Rules:
+- Public means public: the pull request and the page are public. The repository is under the MIT licence; each source keeps its own licence, and the gallery shows its attribution on every page that uses it. Put nothing personal in a title, description or page.
+- Name sources and licences in answers and pages. No personal data: no names, addresses, parcels or individual records of people (DVF forbids re-identification).
+- Title: what the page shows, 120 characters at most; description: two or three sentences, 500 at most; the h1 states the finding. Language of the page: the language of its data's audience (French public data in French, international data in English).
+- new_sources of save_artifact: the full YAML of each new source (licence, licence URL, attribution, columns...), from what you read on the publisher's site; never invent a licence.
 """
 
 
