@@ -23,7 +23,7 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args
 const SITE = resolve(ROOT, opt('--site', '_site'));
 const SHOTS = opt('--screenshots', null);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json',
-  '.png': 'image/png', '.wasm': 'application/wasm' };
+  '.png': 'image/png', '.wasm': 'application/wasm', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
 const server = createServer(async (req, res) => {
   try {
@@ -78,6 +78,16 @@ const cards = await page.$$eval('.card', els => els.map(e => ({
 if (cards.length !== artifactIds.length) problems.push(`gallery shows ${cards.length} cards for ${artifactIds.length} artifacts`);
 for (const c of cards) if (!c.img) problems.push(`thumbnail of "${c.title}" does not load`);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, 'gallery.png'), fullPage: true });
+
+// The hero: a capture of a real dashboard (WebP), linked to its page, and the address of the connector
+const hero = await page.evaluate(() => {
+  const img = document.querySelector('.hero .shot .light img');
+  return { href: document.querySelector('.hero a.shot')?.getAttribute('href'), loaded: Boolean(img?.complete && img.naturalWidth),
+    src: img?.currentSrc || '', connector: document.getElementById('oda-mcp-url-top')?.value || '' };
+});
+if (!hero.loaded || !hero.src.endsWith('.webp')) problems.push(`the capture of the hero does not load as WebP: ${hero.src}`);
+if (!hero.href || !artifactIds.includes(hero.href.split('/')[2])) problems.push(`the capture of the hero links to ${hero.href}, not to an artifact`);
+if (!hero.connector.endsWith('/mcp')) problems.push('no address of the connector in the hero');
 
 // Search: a word of a source title, then the source filter
 await page.waitForSelector('.pagefind-ui__search-input', { timeout: 15000 }).catch(() => problems.push('no search box (Pagefind)'));
@@ -162,12 +172,12 @@ if (SHOTS && sourceDirs.length) {
   await page.screenshot({ path: join(SHOTS, 'source.png'), fullPage: true });
 }
 
-// On a phone (390 px), no page scrolls sideways
-const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+// On a phone (360 px), no page scrolls sideways
+const phone = await open({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
 for (const path of ['/', '/sources/', ...sourceDirs.slice(0, 1).map((sid) => `/sources/${sid}/`)]) {
   await phone.goto(base + path, { waitUntil: 'load' });
   const width = await phone.evaluate(() => document.documentElement.scrollWidth);
-  if (width > 390) problems.push(`${path} scrolls sideways on a phone: ${width} px wide for 390`);
+  if (width > 360) problems.push(`${path} scrolls sideways on a phone: ${width} px wide for 360`);
 }
 await phone.context().close();
 
@@ -175,6 +185,9 @@ await phone.context().close();
 const themed = await open({ colorScheme: 'dark' });
 await themed.goto(base + '/', { waitUntil: 'load' });
 problems.push(...await checkThemeSwitch(themed, '.card', 'gallery'));
+await themed.waitForFunction(() => { const i = document.querySelector('.hero .shot .dark img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 10000 })
+  .catch(() => problems.push('the dark capture of the hero is not shown in dark mode'));
+if (await themed.isVisible('.hero .shot .light img')) problems.push('the light capture of the hero stays visible in dark mode');
 if (SHOTS) await themed.screenshot({ path: join(SHOTS, 'gallery-dark.png'), fullPage: false });
 if (sourceDirs.length) {
   await themed.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'load' });

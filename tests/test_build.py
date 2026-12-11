@@ -119,7 +119,7 @@ def social(out: str) -> dict[str, str]:
 def test_favicons_and_social_tags_on_every_page_of_the_host(tmp_path):
     build_site.build(tmp_path / "site")
     site = tmp_path / "site"
-    for name in ("favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-image.png"):
+    for name in ("favicon.svg", "favicon.ico", "apple-touch-icon.png", "og-image.png", "logo.svg"):
         assert (site / name).stat().st_size > 0, name
     assert (site / "og-image.png").stat().st_size < 300_000
     pages = {"/": site / "index.html", "/sources/": site / "sources" / "index.html",
@@ -142,17 +142,39 @@ def test_favicons_and_social_tags_on_every_page_of_the_host(tmp_path):
     home = social(pages["/"].read_text())
     assert home["og:image"] == build_site.SITE_URL + "/og-image.png"
     assert home["og:title"] == home["twitter:title"] == build_site.HEADLINE == "Open data, analyzed from your Claude or ChatGPT"
-    assert f"<h1>{build_site.HEADLINE}</h1>" in pages["/"].read_text() and f"<title>{build_site.HEADLINE} | " in pages["/"].read_text()
+    assert f'<h1 id="hero-title">{build_site.HEADLINE}</h1>' in pages["/"].read_text() and f"<title>{build_site.HEADLINE} | " in pages["/"].read_text()
 
 
 def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
     out = build_site.home_page(ARTIFACTS, SOURCES, CSP)
-    intro = out[out.index('<section class="intro">'):out.index("</section>")]
+    intro = out[out.index('<section class="hero"'):out.index("</section>")]
     for word in ("DuckDB", "BI Components", "HTML file", "browser"):
         assert word not in intro, word
     assert '<a class="btn" href="#claude">Build your own from Claude</a>' in intro
-    assert 'href="/how-it-works/"' in intro and 'href="/vision/"' in intro and "reviewed" in intro
+    assert '<a class="btn ghost" href="/vision/">Our vision</a>' in intro
+    assert 'href="/how-it-works/"' in intro and "reviewed" in intro
+    assert f'value="{build_site.MCP_URL}"' in intro and 'data-oda-copy="oda-mcp-url-top"' in intro
+    assert '<img src="/logo.svg"' in intro
     page = build_site.how_it_works(ARTIFACTS, SOURCES, CSP)
     assert "DuckDB-WASM" in page and build_site.BI_URL in page and build_site.MCP_URL in page and "data-pagefind-body" in page
     page = build_site.vision(CSP)
     assert "<svg" in page and build_site.MCP_URL in page and "<code>artifact</code>" in page and "data-pagefind-body" in page
+
+
+def test_the_hero_shows_a_real_dashboard_without_layout_shift():
+    aid, width, height = build_site.HERO_SHOT
+    assert aid in ARTIFACTS
+    out = build_site.home_page(ARTIFACTS, SOURCES, CSP)
+    hero = out[out.index('<section class="hero"'):out.index("</section>")]
+    assert f'<a class="shot" href="/artifacts/{aid}/"' in hero
+    imgs = re.findall(r"<img [^>]*>", hero)
+    shots = [i for i in imgs if "/hero-" in i]
+    assert len(shots) == 2  # light and dark
+    for theme, img in zip(("light", "dark"), shots):
+        assert f'src="/hero-{theme}.jpg"' in img and f'width="{width}" height="{height}"' in img
+        assert f'alt="{build_site.E(ARTIFACTS[aid]["title"])}' in img
+        assert f'/hero-{theme}-{width}.webp {width}w' in hero
+    assert 'fetchpriority="high"' in shots[0] and 'loading="lazy"' in shots[1]
+    for name in [f"hero-{t}{s}" for t in ("light", "dark") for s in (f"-{width}.webp", f"-{width // 2}.webp", ".jpg")]:
+        size = (build_site.STATIC_DIR / name).stat().st_size
+        assert 0 < size < 250_000, name

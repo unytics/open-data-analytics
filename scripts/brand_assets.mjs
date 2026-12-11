@@ -1,16 +1,24 @@
-// The favicons and the image for social networks of the site, made from static/favicon.svg and a real dashboard.
+// The favicons, the image for social networks and the capture of the hero of the home page, made from the logos of
+// static/ and a real dashboard of the published site.
 //
 //   node scripts/brand_assets.mjs [--site-url https://opendata.unytics.io] [--artifact renewables-europe] [--out static]
+//                                 [--only icons,og,hero]
 //
-// static/favicon.svg is the source: the logo of Open Data Analytics on unytics.io (the amber hexagon, #f59e0b, of
-// .opendata-color, with three white bars, a little wider here to stay readable at 16 px). This script writes, next
-// to it (build_site.py copies static/ to the root of the site):
-// - favicon.ico: 16, 32 and 48 px (PNG inside the ICO), for browsers and tools that ask for /favicon.ico;
-// - apple-touch-icon.png: 180 px, the logo on white (iOS rounds the corners and does not like transparency);
-// - og-image.png: 1200x630, under 300 KB, for og:image and twitter:image: the logo and name, the headline of the
-//   home page, one line, unytics.io and BI Components, and a capture of a dashboard of the published site (--artifact), as a
-//   reader sees it, taken from its sandboxed frame once every component has settled.
-// Run it by hand when the logo or the look of the site changes, and commit the files; neither CI nor deploy runs it.
+// Two logos, both in static/ (build_site.py copies static/ to the root of the site):
+// - favicon.svg: the mark of the header of the site (MARK of build_site.py: the cyan of BI Components, #0e7490, a
+//   rounded square with three white bars), source of favicon.ico (16, 32 and 48 px, PNG inside the ICO) and
+//   apple-touch-icon.png (180 px, on white: iOS rounds the corners and does not like transparency);
+// - logo.svg: the logo of Open Data Analytics on unytics.io (the amber hexagon, #f59e0b, of .opendata-color, with three
+//   white bars), on the image for social networks and in the hero of the home page.
+// This script writes, next to them:
+// - icons: favicon.ico and apple-touch-icon.png;
+// - og: og-image.png, 1200x630, under 300 KB, for og:image and twitter:image: the logo and name, the headline of the
+//   home page, one line, unytics.io and BI Components, and a capture of a dashboard of the published site (--artifact);
+// - hero: hero-light-720.webp, hero-light-1440.webp, hero-light.jpg and the same in dark: the capture of the same
+//   dashboard, light and dark, for the hero of the home page (HERO_SHOT of build_site.py: same sizes, 1440x940).
+// Each capture is the frame of the artifact as a reader sees it, once every component has settled. Run it by hand
+// when a logo or the look of the site changes (--only to remake a part), and commit the files; neither CI nor deploy
+// runs it.
 
 import { chromium } from 'playwright';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -25,6 +33,9 @@ const SITE_URL = opt('--site-url', 'https://opendata.unytics.io').replace(/\/$/,
 const ARTIFACT = opt('--artifact', 'renewables-europe');
 const OUT = resolve(ROOT, opt('--out', 'static'));
 const MAX_OG = 300_000;
+const ONLY = new Set(opt('--only', 'icons,og,hero').split(','));
+const HERO_W = 1440, HERO_H = 940; // HERO_SHOT of build_site.py
+const MAX_HERO = 250_000;
 const HEADLINE = 'Open data, analyzed from your Claude or ChatGPT'; // HEADLINE of build_site.py
 
 // The colours of BI Components on the site (BASE_CSS of build_site.py) and the version of its font
@@ -33,8 +44,9 @@ const catalog = await readFile(join(ROOT, 'scripts', 'catalog.py'), 'utf-8');
 const VERSION = catalog.match(/BI_COMPONENTS_VERSION = "([^"]+)"/)[1];
 const INTER = `https://cdn.jsdelivr.net/npm/bi-components@${VERSION}/dist/inter.woff2`;
 
-const svg = await readFile(join(OUT, 'favicon.svg'), 'utf-8');
-const svgUrl = 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+const dataUrl = async (name) => 'data:image/svg+xml;base64,' + (await readFile(join(OUT, name))).toString('base64');
+const svgUrl = await dataUrl('favicon.svg');
+const logoUrl = await dataUrl('logo.svg');
 
 async function png(browser, html, width, height, transparent = false) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
@@ -60,10 +72,13 @@ function ico(images) {
   return Buffer.concat([header, ...images.map((i) => i.data)]);
 }
 
-// The frame of the artifact on the published site, once its components have settled
-async function capture(browser) {
-  const ctx = await browser.newContext({ viewport: { width: 1180, height: 1000 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'Europe/Paris', colorScheme: 'light' });
+// The frame of the artifact on the published site, once its components have settled, in the theme given (the choice
+// of the reader, kept by theme.js in localStorage). `clip`: 'stage' (the stage, as on the image for social networks)
+// or 'frame' (the frame alone, for the hero), `height` in CSS pixels.
+async function capture(browser, { theme = 'light', clip = 'stage', width = 1180, height = 780, scale = 1 } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: scale, locale: 'en-US', timezoneId: 'Europe/Paris', colorScheme: theme });
   await ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
+  await ctx.addInitScript((t) => { try { localStorage.setItem('oda-theme', t); } catch {} }, theme);
   const page = await ctx.newPage();
   await page.goto(`${SITE_URL}/artifacts/${ARTIFACT}/`, { waitUntil: 'domcontentloaded' });
   const t0 = Date.now();
@@ -78,10 +93,31 @@ async function capture(browser) {
     await page.waitForTimeout(250);
   }
   await page.waitForTimeout(2000); // the charts finish their animation
-  const box = await page.locator('#oda-stage').boundingBox();
-  const shot = await page.screenshot({ type: 'png', fullPage: true, clip: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: 780 } });
+  const box = await page.locator(clip === 'frame' ? '#oda-stage iframe' : '#oda-stage').boundingBox();
+  const shot = await page.screenshot({ type: 'png', fullPage: true, clip: { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height } });
   await ctx.close();
   return shot;
+}
+
+// A PNG resized to `width` x `height` (cover, from the top) and encoded by Chromium: image/webp or image/jpeg
+async function encode(browser, pngData, type, width, height, quality) {
+  const page = await browser.newPage();
+  const b64 = await page.evaluate(async ({ src, type, width, height, quality }) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    const g = canvas.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    const sh = Math.min(img.naturalHeight, img.naturalWidth * height / width);
+    g.drawImage(img, 0, 0, img.naturalWidth, sh, 0, 0, width, height);
+    const url = canvas.toDataURL(type, quality);
+    if (!url.startsWith(`data:${type}`)) throw new Error(`${type} is not supported by this Chromium`);
+    return url.split(',')[1];
+  }, { src: 'data:image/png;base64,' + pngData.toString('base64'), type, width, height, quality });
+  await page.close();
+  return Buffer.from(b64, 'base64');
 }
 
 function socialCard(shotUrl) {
@@ -105,7 +141,7 @@ p{font-size:24px;line-height:1.38;color:${MUTED};margin:0}
 <div class="card">
 <div class="stripe"></div>
 <div class="left">
-<div class="brand"><img class="logo" src="${svgUrl}" alt="">Open Data Analytics</div>
+<div class="brand"><img class="logo" src="${logoUrl}" alt="">Open Data Analytics</div>
 <h1>${HEADLINE}</h1>
 <p>Public data, live dashboards, reviewed and shared with everyone.</p>
 </div>
@@ -115,20 +151,39 @@ p{font-size:24px;line-height:1.38;color:${MUTED};margin:0}
 }
 
 const browser = await chromium.launch();
+const written = [];
 try {
-  const icons = [];
-  for (const size of [16, 32, 48]) {
-    icons.push({ size, data: await png(browser, `<img src="${svgUrl}" width="${size}" height="${size}" style="display:block">`, size, size, true) });
+  if (ONLY.has('icons')) {
+    const icons = [];
+    for (const size of [16, 32, 48]) {
+      icons.push({ size, data: await png(browser, `<img src="${svgUrl}" width="${size}" height="${size}" style="display:block">`, size, size, true) });
+    }
+    await writeFile(join(OUT, 'favicon.ico'), ico(icons));
+    await writeFile(join(OUT, 'apple-touch-icon.png'),
+      await png(browser, `<img src="${svgUrl}" width="140" height="140" style="display:block;margin:20px">`, 180, 180));
+    written.push('favicon.ico (16, 32, 48)', 'apple-touch-icon.png (180)');
   }
-  await writeFile(join(OUT, 'favicon.ico'), ico(icons));
-  await writeFile(join(OUT, 'apple-touch-icon.png'),
-    await png(browser, `<img src="${svgUrl}" width="140" height="140" style="display:block;margin:20px">`, 180, 180));
-
-  const shot = await capture(browser);
-  const og = await png(browser, socialCard('data:image/png;base64,' + shot.toString('base64')), 1200, 630);
-  if (og.length > MAX_OG) throw new Error(`og-image.png is ${Math.round(og.length / 1000)} KB, over ${MAX_OG / 1000} KB`);
-  await writeFile(join(OUT, 'og-image.png'), og);
-  console.log(`wrote ${OUT}: favicon.ico (16, 32, 48), apple-touch-icon.png (180), og-image.png (1200x630, ${Math.round(og.length / 1000)} KB, ${ARTIFACT})`);
+  if (ONLY.has('og')) {
+    const shot = await capture(browser);
+    const og = await png(browser, socialCard('data:image/png;base64,' + shot.toString('base64')), 1200, 630);
+    if (og.length > MAX_OG) throw new Error(`og-image.png is ${Math.round(og.length / 1000)} KB, over ${MAX_OG / 1000} KB`);
+    await writeFile(join(OUT, 'og-image.png'), og);
+    written.push(`og-image.png (1200x630, ${Math.round(og.length / 1000)} KB)`);
+  }
+  if (ONLY.has('hero')) {
+    for (const theme of ['light', 'dark']) {
+      // The frame 1120 px wide at 2x, cut at HERO_W x HERO_H
+      const shot = await capture(browser, { theme, clip: 'frame', width: 1200, height: Math.round(1120 * HERO_H / HERO_W), scale: 2 });
+      for (const [name, type, w, q] of [[`hero-${theme}-1440.webp`, 'image/webp', HERO_W, 0.8], [`hero-${theme}-720.webp`, 'image/webp', HERO_W / 2, 0.82],
+        [`hero-${theme}.jpg`, 'image/jpeg', HERO_W / 2, 0.82]]) {
+        const data = await encode(browser, shot, type, w, Math.round(w * HERO_H / HERO_W), q);
+        if (data.length > MAX_HERO) throw new Error(`${name} is ${Math.round(data.length / 1000)} KB, over ${MAX_HERO / 1000} KB`);
+        await writeFile(join(OUT, name), data);
+        written.push(`${name} (${Math.round(data.length / 1000)} KB)`);
+      }
+    }
+  }
+  console.log(`wrote ${OUT} (${ARTIFACT}): ${written.join(', ')}`);
 } finally {
   await browser.close();
 }

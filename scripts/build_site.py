@@ -6,7 +6,8 @@ The site is one Host (assets/host.js, see scripts/host.js) on every page, with n
 artifact is a fragment (artifacts/<id>/dashboard.html) that the Host shows with embedDashboard of BI Components in a
 sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 
-- /index.html: the gallery: the promise and the MCP connector, the Pagefind search, filters by topic and language
+- /index.html: the gallery: the hero (the promise, the calls to action, the address of the connector, the capture of a
+  dashboard), the Pagefind search, filters by topic and language
   (host.js), compact rows of dashboards (thumbnail, title, description, language, topics, sources), how to use it in Claude;
 - /artifacts/<id>/index.html: the page of an artifact, for direct links, search engines and Pagefind: its title,
   description, sources with their licences and attributions, the text of the fragment, and the Host that shows it;
@@ -16,7 +17,8 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 - /sources/<id>/: one page per source (description, licence, attribution, columns, artifacts that use it);
 - /vision/: why the gallery exists, and the path from Claude to a published dashboard;
 - /how-it-works/: the technical side of the gallery, kept off the home page;
-- /favicon.svg, /favicon.ico, /apple-touch-icon.png, /og-image.png: copied from static/ (scripts/brand_assets.mjs);
+- /favicon.svg, /favicon.ico, /apple-touch-icon.png, /og-image.png, /logo.svg, /hero-*.webp|jpg: copied from static/
+  (scripts/brand_assets.mjs);
 - /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools.
 
 Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
@@ -65,9 +67,9 @@ ANALYTICS = """<script defer data-domain="unytics.io" src="https://plausible.io/
 <script>window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments) }</script>
 """
 INTER = BI_COMPONENTS_BASE + "inter.woff2"
-# Favicons and the image for social networks: static/ is copied to the root of the site. favicon.svg is the logo of
-# Open Data Analytics on unytics.io; the other files are made from it by scripts/brand_assets.mjs (og-image.png with a
-# capture of a real dashboard of the site).
+# Favicons, logo and images: static/ is copied to the root of the site. favicon.svg is the mark of the header (MARK),
+# logo.svg the logo of Open Data Analytics on unytics.io (the amber hexagon: image for social networks and hero); the
+# other files are made from them by scripts/brand_assets.mjs, with captures of a real dashboard of the site.
 STATIC_DIR = ROOT / "static"
 SITE_NAME = "Open Data Analytics"
 HEADLINE = "Open data, analyzed from your Claude or ChatGPT"
@@ -75,6 +77,9 @@ SITE_DESCRIPTION = ("Find and analyze public data from your own Claude or ChatGP
                     "dashboard to the gallery: each proposal is reviewed before it is published for everyone.")
 OG_IMAGE = ("/og-image.png", 1200, 630, "Open Data Analytics: a dashboard of the gallery, the logo and the title")
 THEME_COLOR = "#0e7490"  # the cyan of BI Components (--accent of the site)
+# The capture of the hero of the home page (scripts/brand_assets.mjs --only hero): the dashboard, light and dark, in
+# WebP at 720 and 1440 px wide with a JPEG fallback, all HERO_SHOT[1] x HERO_SHOT[2] in proportion.
+HERO_SHOT = ("renewables-europe", 1440, 940)
 
 E = html.escape
 
@@ -290,24 +295,55 @@ footer.site .links{{display:flex;flex-direction:column;gap:6px}}
 # The home page is a catalogue: the promise and the connector at the top, filters in a side column (a row of chips
 # on a phone), compact rows of dashboards, then how to use the gallery from Claude.
 HOME_CSS = """
-.intro{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 48px;align-items:start;padding-bottom:28px}
-.intro h1{font-size:clamp(30px,4vw,46px);max-width:18ch}
 .prose>*{max-width:72ch}
 .prose h2{margin:32px 0 8px}
 .prose p{margin:0 0 12px}
-.intro .lede{margin:0}
 .cta{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 0}
 .cta .btn{min-height:44px;font-size:16px;padding:0 18px}
-.cta-note{margin:12px 0 0;font-size:15px}
 .cycle{display:block;width:100%;max-width:560px;height:auto;margin:8px 0 20px;color:var(--accent)}
 .cycle text{fill:var(--ink);font:650 22px Inter,system-ui,sans-serif}
 .cycle text.sub{fill:var(--muted);font-weight:400;font-size:18px}
 .prose ol{padding-left:1.3em}
 .prose li{margin:0 0 10px}
-.mini{background:var(--tint);border-radius:12px;padding:18px 20px;font-size:15px}
-.mini h2{font-size:17px;margin:0 0 4px}
-.mini p{margin:0;color:var(--muted)}
-.mini .more{margin-top:10px;font-size:14px}
+/* The hero of the home page, after the image for social networks: on a pale tint, the logo, the promise, the calls to
+   action and the address of the connector on the left; on the right, a real dashboard in a window that runs off the
+   edge of the screen (the band clips it). Below 860 px, one column: the text, then the window, whole. */
+.hero{background:var(--tint);border-bottom:1px solid var(--rule);overflow:hidden}
+.hero>.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:32px 56px;align-items:center;padding-top:clamp(28px,5vw,64px);padding-bottom:clamp(32px,5vw,64px)}
+.hero .brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-weight:700;font-size:17px;letter-spacing:-.01em}
+.hero .brand img{display:block;width:34px;height:34px}
+.hero h1{font-size:clamp(32px,4.6vw,56px);line-height:1.04;letter-spacing:-.03em;margin:0 0 18px;max-width:14ch}
+.hero .lede{margin:0;max-width:44ch;font-size:clamp(17px,1.7vw,20px);line-height:1.45}
+.hero .cta{margin-top:26px}
+.hero .cta .btn{min-height:48px;padding:0 20px}
+.hero .btn.ghost{background:var(--bg)}
+.hero .btn.ghost:hover{background:var(--panel)}
+.hero .more{margin:16px 0 0;font-size:15px}
+.hero .more a{font-weight:600}
+.connector{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:22px 0 0;font-size:14px;color:var(--muted);max-width:480px}
+.connector label{flex:none;font-weight:600;color:var(--ink)}
+.connector .copy{flex:1 1 260px;margin:0}
+.connector .copy input{background:var(--bg);min-height:38px;font-size:13px}
+.connector .copy .btn{min-height:38px;font-size:14px;padding:0 14px}
+.shot{display:block;width:min(780px,62vw);color:inherit;text-decoration:none;border-radius:14px}
+.shot .window{display:block;border-radius:14px;overflow:hidden;background:var(--bg);border:1px solid var(--rule);box-shadow:0 24px 60px -18px rgba(15,23,42,.35),0 2px 6px rgba(15,23,42,.08);transition:transform .2s,box-shadow .2s}
+.shot:hover .window{transform:translateY(-3px);box-shadow:0 30px 70px -18px rgba(15,23,42,.42),0 2px 6px rgba(15,23,42,.08)}
+.shot .bar{display:flex;gap:7px;align-items:center;height:32px;padding:0 14px;border-bottom:1px solid var(--rule);background:var(--panel);font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden}
+.shot .bar i{flex:none;width:10px;height:10px;border-radius:50%;background:var(--rule)}
+.shot .bar span{margin-left:10px;overflow:hidden;text-overflow:ellipsis}
+.shot picture,.shot img{display:block;width:100%;height:auto}
+.shot .caption{display:inline-block;margin:12px 0 0 2px;font-size:15px;font-weight:600;color:var(--accent)}
+.shot:hover .caption{text-decoration:underline}
+.shot .dark{display:none}
+:root[data-theme="dark"] .shot .light{display:none}
+:root[data-theme="dark"] .shot .dark{display:block}
+:root[data-theme="dark"] .shot .window{box-shadow:0 24px 60px -18px rgba(0,0,0,.7),0 0 0 1px rgba(95,212,232,.08)}
+:root[data-theme="dark"] .shot .bar i{background:#334155}
+/* the band ends the hero: no second rule above the catalogue */
+.hero+.page .finder{border-top:0;padding-top:0}
+@media(max-width:860px){.hero>.wrap{grid-template-columns:minmax(0,1fr)}.shot{width:100%}.hero h1{max-width:none}}
+@media(max-width:480px){.hero .cta .btn{flex:1 1 100%}.connector .copy{flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.shot .window{transition:none}.shot:hover .window{transform:none}}
 .finder{border-top:1px solid var(--rule);padding-top:24px}
 .catalog{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px 40px;margin-top:20px}
 .side{position:sticky;top:16px;align-self:start;display:grid;gap:22px}
@@ -327,12 +363,12 @@ HOME_CSS = """
 .rows .card h3{font-size:18px;letter-spacing:-.01em}
 .rows .card p{font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0 8px}
 .claude{border-top:1px solid var(--rule);padding-top:36px}
-@media(max-width:860px){.intro{grid-template-columns:minmax(0,1fr)}.catalog{grid-template-columns:minmax(0,1fr)}.side{position:static;gap:10px}
+@media(max-width:860px){.catalog{grid-template-columns:minmax(0,1fr)}.side{position:static;gap:10px}
 .fgroup{flex-direction:row;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px}
 .flabel{flex:none;margin:0 4px 0 0;font-size:13px;color:var(--muted);font-weight:500}
 .fbtn{border:1px solid var(--rule);border-radius:999px;min-height:36px;font-size:14px}
 .fbtn{flex:none}.fbtn[aria-pressed="true"]{border-color:var(--accent)}.srcs{display:none}}
-@media(max-width:600px){.mini{display:none}.rows .card{grid-template-columns:112px minmax(0,1fr);gap:2px 14px;padding:16px 0}.rows .card h3{font-size:17px}.rows .card p{font-size:14px}}
+@media(max-width:600px){.rows .card{grid-template-columns:112px minmax(0,1fr);gap:2px 14px;padding:16px 0}.rows .card h3{font-size:17px}.rows .card p{font-size:14px}}
 """
 
 
@@ -515,23 +551,49 @@ def claude_steps() -> str:
 </ol>"""
 
 
+def hero_shot(artifacts: dict[str, dict]) -> str:
+    """The window of the hero: the capture of a real dashboard (HERO_SHOT), light and dark, a link to it."""
+    aid, width, height = HERO_SHOT
+    meta = artifacts.get(aid)
+    if not meta or not (STATIC_DIR / f"hero-light-{width}.webp").exists():
+        return ""
+    sizes = "(max-width: 860px) calc(100vw - 32px), 780px"
+
+    def picture(theme: str, extra: str) -> str:
+        srcset = f"/hero-{theme}-{width // 2}.webp {width // 2}w, /hero-{theme}-{width}.webp {width}w"
+        return (f'<picture class="{theme}"><source type="image/webp" srcset="{srcset}" sizes="{sizes}">'
+                f'<img src="/hero-{theme}.jpg" width="{width}" height="{height}" alt="{E(meta["title"])}. {E(meta["description"])}"'
+                f' decoding="async"{extra}></picture>')
+    # Light: the image of the first paint (fetchpriority); dark: loaded only when shown (lazy is ignored while hidden)
+    return f"""<a class="shot" href="/artifacts/{aid}/" hreflang="{E(meta.get('lang', 'en'))}">
+<span class="window"><span class="bar" aria-hidden="true"><i></i><i></i><i></i><span>opendata.unytics.io/artifacts/{aid}/</span></span>
+{picture("light", ' fetchpriority="high"')}{picture("dark", ' loading="lazy"')}</span>
+<span class="caption">Open this dashboard <span aria-hidden="true">&rarr;</span></span></a>"""
+
+
+def hero(artifacts: dict[str, dict]) -> str:
+    """The top of the home page, after the image for social networks (og-image.png): no technical detail here."""
+    return f"""<section class="hero" aria-labelledby="hero-title"><div class="wrap">
+<div class="pitch">
+<p class="brand"><img src="/logo.svg" width="34" height="34" alt="">{SITE_NAME}</p>
+<h1 id="hero-title">{HEADLINE}</h1>
+<p class="lede">Explore public data with one connector in your Claude or ChatGPT. Propose your dashboard from Claude,
+no repository needed: it is reviewed, then published for everyone.</p>
+<div class="cta"><a class="btn" href="#claude">Build your own from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
+<div class="connector"><label for="oda-mcp-url-top">Connector</label><div class="copy"><input id="oda-mcp-url-top" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url-top">Copy</button></div></div>
+<p class="more"><a href="/how-it-works/">How it works</a></p>
+</div>
+{hero_shot(artifacts)}
+</div></section>"""
+
+
 def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     order = sorted(artifacts, key=lambda a: (str(artifacts[a].get("created")), a), reverse=True)
     n, ns = len(artifacts), len(sources)
     names = sorted({short_source(s["title"]): sid for sid, s in reversed(list(sources.items()))}.items(), key=lambda x: x[0].lower())
     src_list = "".join(f'<a href="/sources/{E(sid)}/">{E(name)}</a>' for name, sid in names)
-    body = f"""<div class="wrap page">
-<section class="intro">
-<div><h1>{HEADLINE}</h1>
-<p class="lede">Add one connector to your Claude or ChatGPT and explore public data: energy, climate, prices, housing,
-road safety. From Claude, propose your dashboard to this gallery in the same conversation, with no code repository to
-open. Each proposal is reviewed before it is published here, for everyone.</p>
-<div class="cta"><a class="btn" href="#claude">Build your own from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
-<p class="cta-note"><a href="/how-it-works/">How it works</a></p></div>
-<aside class="mini" aria-labelledby="mini-title"><h2 id="mini-title">Use it in Claude</h2><p>Add this address as a connector, ask a question on open data, get a live dashboard.</p>
-<div class="copy"><label class="sr-only" for="oda-mcp-url-top">Address of the connector</label><input id="oda-mcp-url-top" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url-top">Copy</button></div>
-<p class="more"><a href="#claude">The three steps</a></p></aside>
-</section>
+    body = f"""{hero(artifacts)}
+<div class="wrap page">
 <section class="finder" id="dashboards" aria-label="Dashboards">
 <div class="search" id="search"></div>
 <div class="catalog">
