@@ -44,3 +44,18 @@ def test_instructions_cover_the_whole_workflow_with_the_real_tools(settings):
     for words in ("github.com/unytics/open-data-analytics", "`artifact`", "https://opendata.unytics.io/artifacts/<id>/",
                   "Open Data Analytics", "public", "licence", "MIT"):
         assert words in text
+    # A dashboard is an HTML page written with BI Components, never a built-in data or dashboard artifact of Claude
+    assert "plain HTML page artifact written with BI Components" in text and "built-in data or dashboard artifact types" in text
+
+
+def test_search_sources_says_when_to_call_the_connector(settings):
+    with TestClient(create_app(settings)) as client:
+        initialize(client)
+        tools = {tool["name"]: tool for tool in client.post("/mcp", headers=HEADERS, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}).json()["result"]["tools"]}
+    text = tools["search_sources"]["description"]
+    # The topics and live feeds come from sources/*.yaml; the connector is not for every question
+    for words in ("names this connector", "raw data", "live dashboard", "gallery", "web search", "energy", "earthquakes",
+                  "Fuel prices in France"):
+        assert words in text, words
+    assert "full files" in tools["query"]["description"]
