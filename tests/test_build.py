@@ -25,7 +25,8 @@ def test_every_artifact_page_is_the_host_with_its_attributions():
         first = re.search(r"<(?!head)[a-z]+[^>]*>", head).group(0)
         assert first.startswith('<meta http-equiv="Content-Security-Policy"'), (aid, first)
         assert out.count("Content-Security-Policy") == 1
-        assert '<script type="module" src="/assets/host.js"></script>' in out
+        assert f'<script type="module" src="{build_site.HOST_SRC}"></script>' in out
+        assert build_site.HOST_SRC.startswith("/assets/host.js?v=")
         assert f'data-oda-artifact="{aid}"' in out and f'lang="{meta["lang"]}"' in out
         assert f'<title>{build_site.E(meta["title"])}: Open Data Analytics</title>' in out
         assert 'id="oda-stage"' in out and 'id="oda-main"' in out and 'id="oda-after"' in out
