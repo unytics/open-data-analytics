@@ -736,7 +736,7 @@ def vision(csp: str) -> str:
     """Why the gallery exists, and the real path from a conversation in Claude to a published dashboard."""
     body = f"""<div class="wrap page prose">
 <h1>Vision</h1>
-<p class="manifesto">Anyone should be able to use a data product with their own tools, and help keep it alive for everyone.</p>
+<p class="manifesto">Anyone should be able to analyze data with their own tools, and help keep their analyses alive for everyone.</p>
 <p>We want anyone to take open data and run their own analyses on it with <strong>their own assistant</strong>, Claude or ChatGPT,
 not with a tool picked for them. And when an analysis is worth keeping, it should not stay in one conversation: it should become <strong>a dashboard
 everyone can open</strong>, here.</p>
