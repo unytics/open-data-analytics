@@ -12,6 +12,7 @@
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
+import { fakeApi } from './test_api.mjs';
 import { readFile, stat, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 
   '.png': 'image/png', '.wasm': 'application/wasm', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
 const server = createServer(async (req, res) => {
+  if (fakeApi(req, res)) return;  // /api/counts of a site built with the Turnstile site key (test_api.mjs)
   try {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (path.includes('..')) throw new Error('bad path');

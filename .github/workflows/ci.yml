@@ -52,8 +52,13 @@ jobs:
         run: node --test tests/worker.test.mjs
       - name: Docker image of the MCP server
         run: docker build -q -f mcp/Dockerfile -t opendata-mcp:ci .
-      - name: Build the site
+      # As deploy.yml once Terraform has written TURNSTILE_SITE_KEY: the vote, sort and report controls are in the pages
+      # and every page asks /api/counts (the local servers of render.mjs and check_site.mjs answer it: test_api.mjs).
+      # The test key of Cloudflare (always passes), never the real one.
+      - name: Build the site (with a test Turnstile site key, as the deployed site)
         run: python scripts/build_site.py
+        env:
+          ODA_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
       - name: Render every artifact (fails on any error, in the frame or in the Host) and capture the thumbnails
         run: node scripts/render.mjs
       - name: render.mjs fails on broken artifacts, and the sandbox holds (fixtures)
@@ -71,8 +76,7 @@ jobs:
         run: node scripts/check_site.mjs --screenshots site-screenshots
       - name: Votes, sorting and reports of the gallery (site built with a test Turnstile key, API simulated)
         run: |
-          ODA_TURNSTILE_SITE_KEY=1x00000000000000000000AA python scripts/build_site.py --out _site_community
-          node scripts/check_community.mjs --site _site_community
+          node scripts/check_community.mjs --site _site
       - name: Upload the screenshots of the site
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
