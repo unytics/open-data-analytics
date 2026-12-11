@@ -17,6 +17,8 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 - /sources/<id>/: one page per source (description, licence, attribution, columns, artifacts that use it);
 - /vision/: why the gallery exists, and the path from Claude to a published dashboard;
 - /how-it-works/: the technical side of the gallery, kept off the home page;
+- /use-in-claude/: the step-by-step guide to the connector (add it, ask, propose a dashboard), with links to the
+  official documentation of Claude and the captures of static/use-in-claude/ that exist;
 - /favicon.svg, /favicon.ico, /apple-touch-icon.png, /og-image.png, /logo.svg, /hero-*.webp|jpg: copied from static/
   (scripts/brand_assets.mjs);
 - /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools;
@@ -393,6 +395,27 @@ HOME_CSS = """
 .rows .card h3{font-size:18px;letter-spacing:-.01em}
 .rows .card p{font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0 8px}
 .claude{border-top:1px solid var(--rule);padding-top:36px}
+.claude .guide{margin:16px 0 0;font-weight:600}
+/* The guide to the connector (/use-in-claude/) */
+.guide-page h2{margin:40px 0 10px;scroll-margin-top:16px}
+.guide-page h3{margin:20px 0 4px;font-size:16px}
+.toc{display:flex;flex-wrap:wrap;gap:6px 8px;margin:0 0 8px;font-size:14px}
+.toc a{padding:6px 10px;border:1px solid var(--rule);border-radius:999px;color:var(--ink);text-decoration:none;background:var(--bg)}
+.toc a:hover{border-color:var(--accent);color:var(--accent)}
+.howto li{padding-left:4px}
+.howto .copy{max-width:520px}
+.official{padding:12px 14px;border-left:3px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0;font-size:15px}
+.asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px;padding:0!important;list-style:none;max-width:min(100%,900px)!important}
+.asks li{display:flex;flex-direction:column;justify-content:space-between;gap:8px;margin:0;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
+.asks p{margin:0;font-weight:550;line-height:1.4}
+.guide-shot{margin:20px 0 24px;max-width:min(100%,760px)!important}
+.guide-shot>a{display:block;border-radius:12px}
+.guide-shot img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px -16px rgba(15,23,42,.3)}
+.guide-shot figcaption{margin-top:8px;font-size:14px;color:var(--muted)}
+.guide-shot .dark{display:none}
+:root[data-theme="dark"] .guide-shot .light{display:none}
+:root[data-theme="dark"] .guide-shot .dark{display:block}
+@media(max-width:640px){.asks{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:860px){.catalog{grid-template-columns:minmax(0,1fr)}.side{position:static;gap:10px}
 .fgroup{flex-direction:row;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px}
 .flabel{flex:none;margin:0 4px 0 0;font-size:13px;color:var(--muted);font-weight:500}
@@ -490,7 +513,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <a class="skip" href="#oda-main">Skip to content</a>
 <header class="site"><div class="wrap">
 <a class="home" href="/">{MARK}<span>Open Data Analytics</span></a>
-<nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/#claude", "Use in Claude", "")}{nav("/vision/", "Vision", "vision")}{nav(REPO_URL, "GitHub", "")}</nav>
+<nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/use-in-claude/", "Use in Claude", "claude")}{nav("/vision/", "Vision", "vision")}{nav(REPO_URL, "GitHub", "")}</nav>
 {theme_button()}
 </div></header>
 <main id="oda-main" tabindex="-1"{pf}>
@@ -582,13 +605,20 @@ def filters(artifacts: dict[str, dict]) -> str:
             + group("lang", "Language", [("", "All", n), *[(k, LANGS.get(k, k), langs[k]) for k in sorted(langs)]]))
 
 
+def copy_box() -> str:
+    """The address of the connector and its Copy button (host.js, [data-oda-copy])."""
+    return (f'<div class="copy"><label class="sr-only" for="oda-mcp-url">Address of the connector</label>'
+            f'<input id="oda-mcp-url" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url">Copy</button></div>')
+
+
 def claude_steps() -> str:
     return f"""<ol class="steps">
-<li><h3>Add the connector</h3><p>In Claude: Settings, Connectors, Add custom connector. No account or key.</p>
-<div class="copy"><label class="sr-only" for="oda-mcp-url">Address of the connector</label><input id="oda-mcp-url" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url">Copy</button></div></li>
-<li><h3>Ask about open data</h3><p>Claude searches this catalog or the web for a dataset, analyses it with DuckDB and draws a live dashboard in the conversation.</p></li>
-<li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard to the gallery: it opens a pull request that a person reviews before it is published here. Or <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p></li>
-</ol>"""
+<li><h3>Add the connector</h3><p>In Claude: Customize, Connectors, Add custom connector. No account or key.</p>
+{copy_box()}</li>
+<li><h3>Ask about open data</h3><p>Claude searches this catalog or the web, queries the data with DuckDB and can draw a live dashboard.</p></li>
+<li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed by a person before it is published here.</p></li>
+</ol>
+<p class="guide"><a href="/use-in-claude/">Step-by-step guide <span aria-hidden="true">&rarr;</span></a></p>"""
 
 
 def hero_shot(artifacts: dict[str, dict]) -> str:
@@ -619,7 +649,7 @@ def hero(artifacts: dict[str, dict]) -> str:
 <h1 id="hero-title">{HEADLINE_HTML}</h1>
 <p class="lede">Explore public data with one connector in your Claude or ChatGPT. Propose your dashboard from Claude,
 no repository needed: it is reviewed, then published for everyone.</p>
-<div class="cta"><a class="btn" href="#claude">Analyze open data from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
+<div class="cta"><a class="btn" href="/use-in-claude/">Analyze open data from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
 <p class="more"><a href="/how-it-works/">How it works</a></p>
 </div>
 {hero_shot(artifacts)}
@@ -727,7 +757,7 @@ opened, downloaded or reused from Claude.</li>
 <p>The connector is a standard MCP server, so <strong>ChatGPT can use it too</strong> for the analysis. We have tested this path in
 Claude only, and the live dashboard in the conversation is a Claude artifact: proposing a dashboard is, <strong>for now, a
 path for Claude</strong>.</p>
-<p class="cta"><a class="btn" href="/#claude">Analyze open data from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
+<p class="cta"><a class="btn" href="/use-in-claude/">Analyze open data from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
 </div>"""
     return layout("Vision: Open Data Analytics", body, csp=csp, path="/vision/", pagefind_body=True, section="vision",
                   description="Anyone should be able to analyze open data from their own Claude or ChatGPT, then propose a dashboard "
@@ -761,11 +791,170 @@ the web for a dataset, queries it with DuckDB and draws a live dashboard in the 
 propose the dashboard to the gallery, it opens a pull request on <a href="{REPO_URL}/pulls">GitHub</a>, labelled
 <code>artifact</code>. The checks of the gallery render it (no error, light and dark), a person reviews it, and once
 merged it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
-<p class="cta"><a class="btn" href="/#claude">Analyze open data from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
+<p class="cta"><a class="btn" href="/use-in-claude/">Analyze open data from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
 </div>"""
     return layout("How it works: Open Data Analytics", body, csp=csp, path="/how-it-works/", pagefind_body=True,
                   description="How the dashboards of the gallery are computed in your browser, written with BI Components, "
                               "sandboxed, sourced, and how one made in Claude is proposed to the gallery.")
+
+
+# --- The guide to the connector (/use-in-claude/) ----------------------------------------------------------------
+#
+# The official documentation is linked, never copied: its menus change faster than this page. The captures of Claude
+# and GitHub are real ones, given by a maintainer in static/use-in-claude/ (USER_SHOTS); each is shown only when its
+# file exists, so the page never shows an imitation of the interface of Claude. The capture of a dashboard is made by
+# scripts/brand_assets.mjs (see README.md).
+
+CLAUDE_CUSTOM_CONNECTORS = "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
+CLAUDE_CONNECTORS = "https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities"
+OPENAI_CUSTOM_MCP = "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
+ARTIFACT_PULLS = REPO_URL + "/pulls?q=is%3Apr+label%3Aartifact"
+GUIDE_DIR = STATIC_DIR / "use-in-claude"
+USER_SHOTS = {
+    "add-connector": "The dialog to add a custom connector in Claude, with the name Open Data Analytics and its address.",
+    "conversation": "A conversation in Claude with the connector: an answer with figures and a live dashboard.",
+    "pull-request": "A pull request opened by the connector on GitHub, labelled artifact, with its checks.",
+}
+GUIDE_DASHBOARD = ("co2-emissions-world", 1440, 940)  # the capture of static/use-in-claude/dashboard-*.webp
+
+
+def png_size(path: Path) -> tuple[int, int] | None:
+    """Width and height of a PNG (its IHDR chunk), for an image without layout shift; None if not a PNG."""
+    head = path.read_bytes()[:24]
+    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def user_shot(name: str, caption: str) -> str:
+    """A capture given by a maintainer (static/use-in-claude/<name>.png), or nothing when the file is not there."""
+    path = GUIDE_DIR / f"{name}.png"
+    size = png_size(path) if path.exists() else None
+    if not size:
+        return ""
+    return (f'<figure class="guide-shot"><a href="/use-in-claude/{name}.png"><img src="/use-in-claude/{name}.png" '
+            f'width="{size[0]}" height="{size[1]}" alt="{E(USER_SHOTS[name])}" loading="lazy" decoding="async"></a>'
+            f'<figcaption>{caption}</figcaption></figure>')
+
+
+def guide_dashboard(artifacts: dict[str, dict]) -> str:
+    """A real dashboard of the gallery, light and dark: what a dashboard written in Claude looks like."""
+    aid, width, height = GUIDE_DASHBOARD
+    meta = artifacts.get(aid)
+    if not meta or not (GUIDE_DIR / f"dashboard-light-{width}.webp").exists():
+        return ""
+    sizes = "(max-width: 860px) calc(100vw - 32px), 760px"
+    pictures = "".join(
+        f'<img class="{theme}" src="/use-in-claude/dashboard-{theme}-{width // 2}.webp" '
+        f'srcset="/use-in-claude/dashboard-{theme}-{width // 2}.webp {width // 2}w, /use-in-claude/dashboard-{theme}-{width}.webp {width}w" '
+        f'sizes="{sizes}" width="{width}" height="{height}" alt="{E(meta["title"])}: score cards and a line chart." loading="lazy" decoding="async">'
+        for theme in ("light", "dark"))
+    return (f'<figure class="guide-shot dash"><a href="/artifacts/{aid}/" hreflang="{E(meta.get("lang", "en"))}">{pictures}</a>'
+            f'<figcaption>A dashboard of the gallery, <a href="/artifacts/{aid}/">{E(meta["title"])}</a>: the same HTML '
+            f'Claude writes as an artifact, reading the same tables.</figcaption></figure>')
+
+
+# Questions that the catalog answers (sources/*.yaml): (question, the source that answers it)
+GUIDE_QUESTIONS = [
+    ("How have the CO₂ emissions of China, the United States and the EU changed since 1990?", "owid-co2"),
+    ("Where does France stand among EU countries for the share of renewable energy?", "eurostat-renewables-share"),
+    ("At what time of day is French electricity the most carbon-intensive?", "eco2mix-national-realtime"),
+    ("Where were the strongest earthquakes of the past 30 days, and is there a detection bias?", "usgs-earthquakes-month"),
+]
+
+
+def use_in_claude(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
+    """The guide: add the connector, ask, propose a dashboard; ChatGPT in one line; a short FAQ."""
+    asks = "\n".join(
+        f'<li><p>&ldquo;{E(q)}&rdquo;</p><a class="src" href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a></li>'
+        for q, sid in GUIDE_QUESTIONS if sid in sources)
+    body = f"""<div class="wrap page prose guide-page">
+<h1>Use it in Claude</h1>
+<p class="lede">Add one connector to Claude, ask a question about public data, get figures and a live dashboard, then
+propose it to this gallery. No account, no key, no GitHub.</p>
+<nav class="toc" aria-label="On this page"><a href="#add">1. Add the connector</a><a href="#ask">2. Ask about open data</a><a href="#promote">3. Promote it in the gallery</a><a href="#chatgpt">ChatGPT</a><a href="#faq">Questions</a></nav>
+
+<h2 id="add">1. Add the connector</h2>
+<p>In Claude on the web (claude.ai) or in the Claude desktop app:</p>
+<ol class="howto">
+<li>Open <strong>Customize</strong>, then <strong>Connectors</strong>.</li>
+<li>Choose <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
+<li>Paste the address of the connector:
+{copy_box()}</li>
+<li>Name it <strong>Open Data Analytics</strong> (the dashboards Claude writes call the connector by this name).
+Keep <strong>No sign-in</strong>: there is no account and no key.</li>
+<li>Choose <strong>Add</strong>.</li>
+</ol>
+{user_shot("add-connector", "Adding the connector in Claude.")}
+<p><strong>Who can add it.</strong> Custom connectors work on every Claude plan; the Free plan allows one. On Team and
+Enterprise plans, an owner of the organization (or, on Enterprise, a role allowed to manage connectors) adds it once in
+the organization settings, then each member connects it from their own <strong>Connectors</strong> list.</p>
+<p><strong>In a conversation.</strong> Open the <strong>+</strong> menu at the bottom left of the message box, then
+<strong>Connectors</strong>, and check that <strong>Open Data Analytics</strong> is turned on.</p>
+<p class="official">Menus change: the official guide is
+<a href="{CLAUDE_CUSTOM_CONNECTORS}">Get started with custom connectors using remote MCP</a> (Claude Help Center), and
+<a href="{CLAUDE_CONNECTORS}">Use connectors to extend Claude's capabilities</a> for turning connectors on and off.</p>
+
+<h2 id="ask">2. Ask about open data</h2>
+<p>Ask in plain words. These questions are answered by the {len(sources)} <a href="/sources/">sources of the catalog</a>:</p>
+<ul class="asks">
+{asks}
+</ul>
+<p>For anything else, Claude looks for an open dataset on the web (a public CSV, Parquet or JSON file) and reads it
+the same way.</p>
+<p><strong>What Claude does</strong>, with the tools of the connector:</p>
+<ul>
+<li><code>search_sources</code> finds the datasets of the catalog, with their columns, licence and attribution;</li>
+<li><code>query</code> runs one read-only DuckDB query on the server, on a table of the catalog or a public https file;</li>
+<li><code>bi_components_reference</code> gives the rules to write a dashboard with BI Components;</li>
+<li><code>run_queries</code> is called by the dashboard itself, not by Claude, to read the tables of the catalog.</li>
+</ul>
+<p><strong>What you get.</strong> An answer with figures read from the data, its source and licence named. Ask for a
+dashboard and Claude writes a Claude artifact: a live page whose charts query the catalog through the connector each
+time it is opened. A live dashboard reads the tables of the catalog only; data found on the web can join the catalog
+when you propose the dashboard.</p>
+{user_shot("conversation", "A conversation with the connector in Claude.")}
+{guide_dashboard(artifacts)}
+
+<h2 id="promote">3. Promote it in the gallery</h2>
+<p>Say <em>&ldquo;Propose this dashboard to the gallery&rdquo;</em>. Claude calls <code>save_artifact</code>, and:</p>
+<ol class="howto">
+<li>the connector checks the page against the rules of the gallery, and tells Claude what to fix if needed;</li>
+<li>it opens a pull request on GitHub, labelled <code>artifact</code>, and Claude gives you its link;</li>
+<li>the checks of the gallery (<code>ci</code>) render the dashboard in a browser, light and dark;</li>
+<li>a maintainer reviews the figures, the licences and the text, then merges it or asks for changes;</li>
+<li>once merged, the site is rebuilt and the dashboard is online for everyone.</li>
+</ol>
+<p><strong>No GitHub account needed:</strong> the pull request is opened by the connector, with the gallery's own
+access, not yours. Nothing is published before a person merges it.</p>
+<p><strong>What is public:</strong> the pull request, from the moment it is opened: the title, the description, the
+HTML of the dashboard and its sources. Not your conversation, not your name. See the
+<a href="{ARTIFACT_PULLS}">pull requests labelled artifact</a>. You can also <a href="{CONTRIBUTING_URL}">add a dashboard by hand</a>.</p>
+{user_shot("pull-request", "A pull request opened by the connector.")}
+
+<h2 id="chatgpt">ChatGPT</h2>
+<p>The connector is a standard remote MCP server, so ChatGPT may use it where custom MCP servers are allowed
+(<a href="{OPENAI_CUSTOM_MCP}">OpenAI's guide</a>). We have not tested it there, and live dashboards are Claude
+artifacts.</p>
+
+<h2 id="faq">Questions</h2>
+<h3>What does the connector see?</h3>
+<p>Only what Claude sends to its tools: the words of a search, read-only SQL queries and, when you propose a dashboard,
+its page. Never your conversation, your files or your other connectors. It has no accounts and does not store your
+queries.</p>
+<h3>Where does my data go?</h3>
+<p>Your conversation stays between you and Claude. The connector reads public data only: the tables of the catalog and
+the public files Claude asks for (200 MB at most); it sends back at most 500 rows per query.</p>
+<h3>What does it cost?</h3>
+<p>The connector is free. Conversations count towards the usage of your Claude plan, as any other.</p>
+<h3>Can it change anything?</h3>
+<p>One tool writes: <code>save_artifact</code>, which only opens a pull request when you ask. Queries are read-only.</p>
+<p class="cta"><a class="btn" href="/">See the dashboards</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
+</div>"""
+    return layout("Use it in Claude: Open Data Analytics", body, csp=csp, path="/use-in-claude/", pagefind_body=True,
+                  section="claude",
+                  description="Add the Open Data Analytics connector to Claude, ask about open data, get a live dashboard and "
+                              "propose it to the gallery: step by step, with links to the official documentation.")
 
 
 def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
@@ -908,7 +1097,7 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 <div class="reuse"><h2>{t['reuse']}</h2>
 <p>{t['reuse_text']}</p>
 <p class="oda-actions"><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html">{t['download']}</a><a class="btn ghost" href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
-<p><a href="/#claude">{t['claude']}</a></p></div>
+<p><a href="/use-in-claude/">{t['claude']}</a></p></div>
 <details><summary>{t['text']}</summary><div class="oda-text">
 {fragment_text(fragment)}
 </div></details>
@@ -983,7 +1172,10 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
     if DATA_DIR.exists():
         shutil.copytree(DATA_DIR, out / "data")
     for f in sorted(STATIC_DIR.iterdir()):
-        shutil.copyfile(f, out / f.name)
+        if f.is_dir():  # static/use-in-claude/: the captures of the guide
+            shutil.copytree(f, out / f.name, dirs_exist_ok=True)
+        else:
+            shutil.copyfile(f, out / f.name)
     write(out / "assets" / "site.css", site_css())
     write(out / "assets" / "theme.js", THEME_JS)
     write(out / "assets" / "host.js", host_js())
@@ -1001,6 +1193,7 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
     write(out / "index.html", home_page(artifacts, sources, csp))
     write(out / "how-it-works" / "index.html", how_it_works(artifacts, sources, csp))
     write(out / "vision" / "index.html", vision(csp))
+    write(out / "use-in-claude" / "index.html", use_in_claude(artifacts, sources, csp))
     write(out / "404.html", layout("Not found: Open Data Analytics",
                                    '<h1>Not found</h1><p class="lede">This page does not exist. '
                                    'Back to the <a href="/">gallery</a>.</p>', csp=csp))

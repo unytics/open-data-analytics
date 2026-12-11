@@ -217,6 +217,9 @@ async function navigate(url, push) {
   document.title = doc.title;
   root.lang = doc.documentElement.lang || 'en';
   for (const id of ['oda-main', 'oda-after', 'oda-site-footer']) document.getElementById(id).replaceWith(doc.getElementById(id));
+  // The sections of the header, with the current one (aria-current) of the new page
+  const sections = doc.querySelector('header.site nav');
+  if (sections) document.querySelector('header.site nav')?.replaceWith(sections);
   // The description, Open Graph and Twitter tags of the new page (for the share buttons of the browser and extensions)
   const SOCIAL = 'meta[name="description"], meta[property^="og:"], meta[name^="twitter:"]';
   document.head.querySelectorAll(SOCIAL).forEach((m) => m.remove());

@@ -7,8 +7,8 @@
 // search with no result, a source page that does not list its dashboards, an artifact page without its link to the
 // page to download, a navigation that reloads the page or starts DuckDB-WASM and the frame again, or a theme that does
 // not hold: in a browser that prefers dark, the gallery is light, turns dark (page and cards) after a click on its
-// light/dark button, and a source page and an artifact opened next are dark too, the components of its frame included
-// (scripts/theme_check.mjs).
+// light/dark button, and the guide (/use-in-claude/), a source page and an artifact opened next are dark too, the
+// components of its frame included (scripts/theme_check.mjs). The guide is reached from the header without reload.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
@@ -79,13 +79,16 @@ if (cards.length !== artifactIds.length) problems.push(`gallery shows ${cards.le
 for (const c of cards) if (!c.img) problems.push(`thumbnail of "${c.title}" does not load`);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, 'gallery.png'), fullPage: true });
 
-// The hero: a capture of a real dashboard (WebP), linked to its page; the address of the connector in #claude, where
-// "Analyze open data from Claude" leads
+// The hero: a capture of a real dashboard (WebP), linked to its page; "Analyze open data from Claude" leads to the guide
+// (/use-in-claude/); the address of the connector in #claude too, with its link to the guide
 const hero = await page.evaluate(() => {
   const img = document.querySelector('.hero .shot .light img');
   return { href: document.querySelector('.hero a.shot')?.getAttribute('href'), loaded: Boolean(img?.complete && img.naturalWidth),
-    src: img?.currentSrc || '', connector: document.querySelector('#claude #oda-mcp-url')?.value || '' };
+    src: img?.currentSrc || '', connector: document.querySelector('#claude #oda-mcp-url')?.value || '',
+    cta: document.querySelector('.hero .cta a.btn')?.getAttribute('href'), guide: Boolean(document.querySelector('#claude a[href="/use-in-claude/"]')) };
 });
+if (hero.cta !== '/use-in-claude/') problems.push(`the first button of the hero leads to ${hero.cta}, not to /use-in-claude/`);
+if (!hero.guide) problems.push('no link to the guide (/use-in-claude/) in "Use it in Claude" (#claude)');
 if (!hero.loaded || !hero.src.endsWith('.webp')) problems.push(`the capture of the hero does not load as WebP: ${hero.src}`);
 if (!hero.href || !artifactIds.includes(hero.href.split('/')[2])) problems.push(`the capture of the hero links to ${hero.href}, not to an artifact`);
 if (!hero.connector.endsWith('/mcp')) problems.push('no address of the connector in "Use it in Claude" (#claude)');
@@ -159,6 +162,33 @@ problems.push(...(await nav.evaluate(() => window.odaHost.problems.map((p) => `H
 console.log(`navigation: ${pair[0].href} then ${pair[1].href} in the same document and frame, DuckDB-WASM downloaded ${wasm.length} time(s)`);
 await nav.context().close();
 
+// The guide to the connector, reached without reload from the header: the address and its Copy button, the official
+// documentation of Claude, the capture of a dashboard
+const guide = await open();
+await guide.goto(base + '/', { waitUntil: 'load' });
+await guide.evaluate(() => { window.__sameDocument = true; });
+await guide.click('header.site nav a[href="/use-in-claude/"]');
+await guide.waitForURL('**/use-in-claude/');
+await guide.waitForSelector('#oda-mcp-url');
+await guide.evaluate(() => document.querySelector('.guide-shot.dash')?.scrollIntoView());  // its images are lazy
+await guide.waitForFunction(() => [...document.querySelectorAll('.guide-shot.dash img.light')].every((i) => i.complete && i.naturalWidth), null, { timeout: 10000 })
+  .catch(() => problems.push('/use-in-claude/: the capture of a dashboard does not load'));
+const seen = await guide.evaluate(() => ({ same: window.__sameDocument === true, url: document.querySelector('#oda-mcp-url')?.value || '',
+  current: document.querySelector('header.site nav a[aria-current="page"]')?.getAttribute('href'),
+  help: Boolean(document.querySelector('a[href^="https://support.claude.com/"]')), title: document.title,
+  shots: [...document.querySelectorAll('.guide-shot img')].filter((i) => !i.closest('.dash')).map((i) => i.getAttribute('src')) }));
+if (!seen.same) problems.push('the link "Use in Claude" of the header reloaded the page');
+if (!seen.url.endsWith('/mcp')) problems.push('/use-in-claude/: no address of the connector');
+if (seen.current !== '/use-in-claude/') problems.push(`/use-in-claude/: the header marks ${seen.current} as the current page`);
+if (!seen.help) problems.push('/use-in-claude/: no link to the documentation of Claude');
+for (const src of seen.shots) {
+  const response = await guide.request.get(base + src);
+  if (!response.ok()) problems.push(`/use-in-claude/: the capture ${src} does not load`);
+}
+if (SHOTS) await guide.screenshot({ path: join(SHOTS, 'use-in-claude.png'), fullPage: true });
+console.log(`guide: ${seen.title}, ${seen.shots.length} capture(s) of Claude or GitHub`);
+await guide.context().close();
+
 // The source pages
 const sourceDirs = (await readdir(join(SITE, 'sources'), { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name);
 for (const sid of sourceDirs) {
@@ -175,7 +205,7 @@ if (SHOTS && sourceDirs.length) {
 
 // On a phone (360 px), no page scrolls sideways
 const phone = await open({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
-for (const path of ['/', '/sources/', ...sourceDirs.slice(0, 1).map((sid) => `/sources/${sid}/`)]) {
+for (const path of ['/', '/sources/', '/use-in-claude/', ...sourceDirs.slice(0, 1).map((sid) => `/sources/${sid}/`)]) {
   await phone.goto(base + path, { waitUntil: 'load' });
   const width = await phone.evaluate(() => document.documentElement.scrollWidth);
   if (width > 360) problems.push(`${path} scrolls sideways on a phone: ${width} px wide for 360`);
@@ -190,6 +220,11 @@ await themed.waitForFunction(() => { const i = document.querySelector('.hero .sh
   .catch(() => problems.push('the dark capture of the hero is not shown in dark mode'));
 if (await themed.isVisible('.hero .shot .light img')) problems.push('the light capture of the hero stays visible in dark mode');
 if (SHOTS) await themed.screenshot({ path: join(SHOTS, 'gallery-dark.png'), fullPage: false });
+await themed.goto(`${base}/use-in-claude/`, { waitUntil: 'load' });
+problems.push(...themeProblems(await themed.evaluate(THEME_CHECK, '.asks li'), 'dark', 'the guide after the switch'));
+await themed.evaluate(() => document.querySelector('.guide-shot.dash')?.scrollIntoView());
+await themed.waitForFunction(() => { const i = document.querySelector('.guide-shot.dash img.dark'); return i && i.complete && i.naturalWidth > 0 && i.offsetParent; }, null, { timeout: 10000 })
+  .catch(() => problems.push('/use-in-claude/: the dark capture of a dashboard is not shown in dark mode'));
 if (sourceDirs.length) {
   await themed.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'load' });
   problems.push(...themeProblems(await themed.evaluate(THEME_CHECK, '.card'), 'dark', 'a source page after the switch'));

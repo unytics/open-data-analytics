@@ -38,6 +38,7 @@ scripts/bump_bi_components.py  moves the gallery to another version of BI Compon
 scripts/brand_assets.mjs       favicons, og-image.png and the hero captures (hero-*.webp|jpg) in static/, from its logos
                                and a capture of a dashboard of the published site (run by hand)
 static/                        favicons, logo, image for social networks, hero captures, copied to the root of the site
+static/use-in-claude/          captures of the guide /use-in-claude/ (see "The guide to the connector" below)
 tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
                                render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
@@ -90,10 +91,10 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
 - **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
   `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
 - **The gallery** (`/`): what the site holds, with no technical detail, a hero at the top (call to action "Analyze open
-  data from Claude", leading to "Use it in Claude" and the address of the MCP connector), then a catalogue: the
+  data from Claude", leading to the guide `/use-in-claude/`), then a catalogue: the
   Pagefind search, filters by topic and language (topics come from the tags of `meta.yaml`, `TOPICS` in
   `build_site.py`; `host.js` hides the other cards, nothing is fetched), compact rows of dashboards, and "Use it in
-  Claude" in three steps. Pagefind builds one index for both languages (`pagefind.yml`), so a search from any page
+  Claude" in three short steps (the address of the connector, its Copy button, a link "Step-by-step guide"). Pagefind builds one index for both languages (`pagefind.yml`), so a search from any page
   finds the French and English dashboards; the page of an artifact puts its text in a `<section>` (Pagefind skips
   `<footer>`).
 - **Vision** (`/vision/`): why the gallery exists and the real path, in four steps and a diagram, from a
@@ -102,9 +103,22 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
 - **How it works** (`/how-it-works/`): the technical side kept off the gallery (computed in the browser with
   DuckDB-WASM, one HTML file per dashboard written with BI Components, the sandbox, the sources, the path from Claude
   to a pull request labelled `artifact`); linked from the hero and the footer.
+- **The guide to the connector** (`/use-in-claude/`, `use_in_claude` of `build_site.py`): add the connector in
+  Claude (the steps, who may add it on each plan, how to turn it on in a conversation, links to the Claude Help Center
+  rather than a copy of it), questions the catalog answers, the tools of the server, what `save_artifact` really does
+  (pull request labelled `artifact`, `ci`, review, publication; no GitHub account; what is public), one line on
+  ChatGPT, a short FAQ. Linked from the header ("Use in Claude"), the hero, "Use it in Claude" of the gallery, Vision
+  and How it works. Captures, in `static/use-in-claude/` (copied to `/use-in-claude/`):
+  - `dashboard-{light,dark}-{720,1440}.webp`: a real dashboard of the site (`GUIDE_DASHBOARD`), made with
+    `node scripts/brand_assets.mjs --artifact co2-emissions-world --only hero --out <tmp>` (copy to `<tmp>` the
+    `favicon.svg` and `logo.svg` of `static/` first) then renamed `hero-*` to `dashboard-*`;
+  - `add-connector.png`, `conversation.png`, `pull-request.png`: real captures of Claude (the dialog to add the
+    connector, a conversation with a dashboard) and of a pull request opened by `save_artifact`, taken by a maintainer.
+    Each is shown, at its place in the guide, only when its file exists (PNG; its size is read for the `<img>`):
+    commit one and the next build shows it. Never a drawing that imitates the interface of Claude.
 - **Hero** of the home page: the logo of Open Data Analytics (`static/logo.svg`, the amber hexagon of unytics.io and
-  of `og-image.png`), the headline, one short line, "Analyze open data from Claude" (to "Use it in Claude", with the address
-  of the connector and its Copy button) and "Our vision", "How it works", and a capture of a real dashboard (`HERO_SHOT` of `build_site.py`),
+  of `og-image.png`), the headline, one short line, "Analyze open data from Claude" (to the guide
+  `/use-in-claude/`) and "Our vision", "How it works", and a capture of a real dashboard (`HERO_SHOT` of `build_site.py`),
   light and dark, WebP 720/1440 with a JPEG fallback, linked to its page; made by `scripts/brand_assets.mjs --only hero`.
 - **Favicons and sharing**: every page of the Host has the favicons of `static/` (the cyan mark of the header,
   `favicon.svg`), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with
