@@ -53,7 +53,9 @@ def wait_ci(repo: str, number: int, deadline: float) -> int:
                 break
         time.sleep(30)
     else:
-        state["timeout"] = True
+        # Out of time: a timeout only if ci itself is not done (a missing preview is reported by preview_for_head)
+        if state.get("status") != "completed":
+            state["timeout"] = True
     state.pop("_done", None)
     print(json.dumps(state))
     if state.get("timeout"):
