@@ -268,7 +268,7 @@ commit changes only `artifacts/<id>/thumbnail.png`: check it with `git show --st
 with real data (you looked at the image), no mirror pending (no `needs-mirror` label, no `needs_mirror` source left),
 `thumbnail.png` committed for every dashboard of the pull request (step 5b),
 `outside_scope` empty, the security review clean, the page relevant and its figures right. Never merge a pull request
-that touches anything outside `artifacts/`, `sources/` and a mirror of this skill in `data/`.
+that touches anything outside `artifacts/`, `sources/` and a mirror commit in `data/`.
 
 **Changes needed** (fixable: a wrong figure in the text, a title or h1 to rewrite, a wrong `lang`, a missing or wrong
 attribution, an external link to remove, a red `ci` caused by the page, a render that shows errors or empty charts, a
