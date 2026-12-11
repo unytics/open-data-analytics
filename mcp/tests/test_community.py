@@ -222,12 +222,42 @@ def test_one_vote_per_reader_and_counts(community):
     assert client.post(url, json={"token": "good", "vote": False}).json() == {"voted": False, "votes": 1}
     counts = client.get("/api/counts")
     assert counts.status_code == 200 and counts.json()["artifacts"][AID] == {"votes": 1, "reports": 0, "hidden": False}
-    assert counts.headers["cache-control"] == "public, max-age=60, s-maxage=60"
+    assert counts.headers["cache-control"] == "no-store", "never kept by Cloudflare nor by browsers"
     assert counts.headers["access-control-allow-origin"] == SITE
     # The address goes to siteverify, never into the store
     assert turnstile.calls[0] == ("secret-key", "good", "203.0.113.7")
     stored = repr(records.__dict__)
     assert "203.0.113.7" not in stored and "test-browser" not in stored
+
+
+def test_counts_after_a_vote_include_it(settings, monkeypatch):
+    """The counts an instance keeps in memory never hide a vote it wrote: dropped at the vote, and a read of the store
+    that the vote overtook (started before, finished after) is answered but not kept."""
+    settings = replace(settings, turnstile_secret="secret-key", community_per_minute=1000)
+    store = CompositeStore(MemoryRecords(), report_threshold=3)
+    app = create_app(settings, writer=FakeWriter(), store=store, verifier=Turnstile(), community_in_memory=True)
+    client = TestClient(app, headers={"Origin": SITE, "User-Agent": "test-browser", "CF-Connecting-IP": "203.0.113.7"})
+    url = f"/api/artifacts/{AID}/vote"
+    assert client.get("/api/counts").json()["artifacts"].get(AID, {}).get("votes", 0) == 0
+    assert client.post(url, json={"token": "good"}).json() == {"voted": True, "votes": 1}
+    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 1, "the vote is in the counts at once"
+
+    # A read of the store overtaken by a vote: its stale answer is not kept for the next reader
+    read = store.counts
+    overtaken = []
+
+    def slow_counts():
+        snapshot = read()
+        if not overtaken:
+            overtaken.append(client.post(url, json={"token": "good"}, headers={"User-Agent": "another-browser"}).json())
+        return snapshot
+
+    store.counts = slow_counts  # type: ignore[method-assign]
+    monkeypatch.setattr(api, "COUNTS_CACHE_S", -1)  # the kept counts are old: read the store again
+    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 1, "the snapshot read before the vote"
+    monkeypatch.setattr(api, "COUNTS_CACHE_S", 3600)
+    assert overtaken == [{"voted": True, "votes": 2}]
+    assert client.get("/api/counts").json()["artifacts"][AID]["votes"] == 2, "the stale snapshot was not kept"
 
 
 def test_reports_hide_the_artifact_in_counts(community):

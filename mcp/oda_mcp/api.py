@@ -2,7 +2,8 @@
 https://opendata.unytics.io/api/ here):
 
     GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, threshold}: the published
-                                          artifacts only; Cache-Control 60 s (Cloudflare keeps it at the edge)
+                                          artifacts only; no-store (neither Cloudflare nor browsers keep it); each
+                                          instance keeps it COUNTS_CACHE_S in memory, dropped at its votes and reports
     POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back. The
                                           answer carries the new count (the page asks nothing else) and a header
                                           Server-Timing (verify: siteverify, store: Firestore, total), also logged
@@ -45,7 +46,7 @@ from .store import REPORT_REASONS, ArtifactStore, StoreUnavailable
 log = logging.getLogger("oda_mcp.api")
 SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_BODY = 4096
-COUNTS_TTL_S = 60
+COUNTS_CACHE_S = 3  # in memory, per instance; a vote or a report on the instance drops it at once
 NO_STORE = {"Cache-Control": "no-store"}
 
 # (secret, token, remote address) -> the answer of siteverify ({success, hostname, action, ...})
@@ -84,7 +85,13 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
     hostname = urllib.parse.urlparse(origin).hostname
     ready = store is not None and bool(settings.turnstile_secret)
     key = fingerprint_key(settings.turnstile_secret) if settings.turnstile_secret else b""
-    cache: dict[str, Any] = {"at": 0.0, "body": None}
+    # The counts kept COUNTS_CACHE_S; `writes` counts the votes and reports of this instance: a read of the store that a
+    # write overtook is answered but not kept (it may predate the write), so a reader who reloads sees their vote
+    cache: dict[str, Any] = {"at": 0.0, "body": None, "writes": 0}
+
+    def written() -> None:
+        cache["writes"] += 1
+        cache["body"] = None
 
     def cors(request: Request, headers: dict[str, str] | None = None) -> dict[str, str]:
         out = {**(headers or {}), "Vary": "Origin"}
@@ -101,18 +108,21 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
     async def counts(request: Request) -> Response:
         if not ready:
             return off(request)
-        if time.monotonic() - cache["at"] > COUNTS_TTL_S / 2 or cache["body"] is None:
+        if time.monotonic() - cache["at"] > COUNTS_CACHE_S or cache["body"] is None:
+            writes = cache["writes"]
             try:
                 every = await run_in_threadpool(store.counts)  # type: ignore[union-attr]
             except StoreUnavailable as error:
                 log.warning("counts: %s", error)
                 return off(request)
             ids = set(published())
-            cache["body"] = {"artifacts": {aid: {"votes": c.votes, "reports": c.reports, "hidden": c.hidden}
-                                           for aid, c in sorted(every.items()) if aid in ids},
-                             "threshold": settings.report_threshold}
-            cache["at"] = time.monotonic()
-        return answer(request, cache["body"], headers={"Cache-Control": f"public, max-age={COUNTS_TTL_S}, s-maxage={COUNTS_TTL_S}"})
+            body = {"artifacts": {aid: {"votes": c.votes, "reports": c.reports, "hidden": c.hidden}
+                                  for aid, c in sorted(every.items()) if aid in ids},
+                    "threshold": settings.report_threshold}
+            if cache["writes"] == writes:
+                cache["body"], cache["at"] = body, time.monotonic()
+            return answer(request, body)
+        return answer(request, cache["body"])  # no-store: a reader who reloads after a vote sees it
 
     async def checked(request: Request, action: str, timing: dict[str, float]) -> tuple[str, dict] | JSONResponse:
         """The id and the body of a POST, once every guard passed; or the refusal. `timing` gets the duration of
@@ -166,14 +176,14 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
         on = body.get("vote", True)
         if not isinstance(on, bool):
             return answer(request, {"error": "vote is true or false."}, 400)
-        written = time.perf_counter()
+        started_store = time.perf_counter()
         try:
             voted, votes = await run_in_threadpool(store.vote, request.path_params["artifact_id"], fp, on)  # type: ignore[union-attr]
         except StoreUnavailable as error:
             log.warning("vote: %s", error)
             return off(request)
-        timing["store"] = (time.perf_counter() - written) * 1000
-        cache["body"] = None
+        timing["store"] = (time.perf_counter() - started_store) * 1000
+        written()
         # The new count is in the answer: the page shows it without asking /api/counts again
         return timed(request, "vote", timing, started, {"voted": voted, "votes": votes})
 
@@ -186,14 +196,14 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
         reason = body.get("reason")
         if reason not in REPORT_REASONS:
             return answer(request, {"error": f"reason is one of {', '.join(REPORT_REASONS)}."}, 400)
-        written = time.perf_counter()
+        started_store = time.perf_counter()
         try:
             new, reports = await run_in_threadpool(store.report, request.path_params["artifact_id"], fp, reason)  # type: ignore[union-attr]
         except StoreUnavailable as error:
             log.warning("report: %s", error)
             return off(request)
-        timing["store"] = (time.perf_counter() - written) * 1000
-        cache["body"] = None
+        timing["store"] = (time.perf_counter() - started_store) * 1000
+        written()
         return timed(request, "report", timing, started, {"reported": True, "new": new, "reports": reports})
 
     async def preflight(request: Request) -> Response:

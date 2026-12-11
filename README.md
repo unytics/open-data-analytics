@@ -276,7 +276,7 @@ isolates it; the CI checks what the browser cannot:
 ## BI Components version
 
 The gallery and the MCP server use one exact version of BI Components, `BI_COMPONENTS_VERSION` in
-`scripts/catalog.py` (today 1.14.0): the Host of the site (`bi-components-host.js`, whose frames load the
+`scripts/catalog.py` (today 1.14.1): the Host of the site (`bi-components-host.js`, whose frames load the
 `bi-components.js` next to it), the pages to download and the reference the server gives models read it. Artifacts
 name no version. To move to another version, in one pull request:
 
@@ -432,17 +432,20 @@ still a pull request reviewed by a person.
   page. They are written only when the build has the site key of the Turnstile widget (`ODA_TURNSTILE_SITE_KEY`,
   from the secret `TURNSTILE_SITE_KEY` set by Terraform), hidden, and shown only once `GET /api/counts` answers: if
   the API does not answer, the gallery is exactly as without them. The challenge (Cloudflare Turnstile, managed mode:
-  a checkbox only when Cloudflare asks for one) is loaded when the reader shows the intent to vote or report (points
-  at, focuses or touches a vote button or the Send button of a report), never at the display of a page: most readers
-  never vote, and a token expires after 300 s. Its token is then ready before the click (a challenge takes 2 to 3 s);
-  a token serves once, a new one is prepared after use. A vote is optimistic: the button and its count change at the
-  click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
-  again), or come back with a discreet note. The CSP allows `https://challenges.cloudflare.com` (script and frame);
+  a checkbox only when Cloudflare asks for one) is rendered as soon as `/api/counts` answers on a page with vote
+  buttons, and kept: a token is ready before any click (a challenge takes 2 to 3 s), one valid unused token at all
+  times (a token serves once, a new one is asked for right after use, and one is renewed before its 300 s). The
+  Report box gets its own widget when the reader opens it. A vote is optimistic: the button and its count change at
+  the click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
+  again), or come back with a discreet note. A reload or a navigation right after the click does not lose it: the
+  POST is sent with `keepalive` (the browser finishes it after the page is gone), and the vote not yet confirmed is
+  kept in `localStorage` (`oda-vote-pending`), shown by the next page and sent again (one vote per reader on the
+  server: twice changes nothing). The CSP allows `https://challenges.cloudflare.com` (script and frame);
   `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
-  `GET /api/counts` (votes, reports and `hidden` of every published artifact; kept 60 s at the
-  edge by the Worker, sent to browsers with `Cache-Control: no-cache`: the Browser Cache TTL of the zone, 2 h,
-  would raise a `max-age=60` to 2 h), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
+  `GET /api/counts` (votes, reports and `hidden` of every published artifact; never cached by Cloudflare: the
+  Worker fetches every `/api/` request with `cache: 'no-store'`, whatever the cache rules of the zone; sent to
+  browsers with `Cache-Control: no-store`, which the Browser Cache TTL of the zone, 2 h, never raises), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
   takes the vote back), `POST /api/artifacts/{id}/report` (`{token, reason}`, reasons `wrong-data`, `licence`,
   `personal-data`, `offensive`, `spam`, `other`). Every POST needs the answer of the challenge (`token`), checked
   with Cloudflare (siteverify, hostname and action) before anything is written; POSTs are never cached. Limits per
@@ -495,7 +498,8 @@ banner) until a maintainer decides, in the Firestore console (database `opendata
 - take it down for good: `moderation: "hidden"`, then remove the dashboard from the gallery with a pull request;
 - start again from zero: delete the documents of `artifacts/<id>/reports` and set `reports` to 0.
 
-Counts are kept up to 60 s by Cloudflare and 30 s by each instance of the server.
+Counts are never kept by Cloudflare nor by browsers; each instance of the server keeps them 3 s, dropped at once by a
+vote or a report on that instance: a reader who reloads the page after a vote sees it.
 
 ## Maintainers
 

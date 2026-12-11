@@ -1,0 +1,78 @@
+<style>.note{color:color-mix(in srgb,CanvasText 65%,transparent);font-size:.9em}</style>
+<source-table name="elections_fr_general_results" url="https://data-pipeline-open.s3.sbg.io.cloud.ovh.net/elections/general_results.parquet" format="parquet"></source-table>
+<h1>Un inscrit sur quatre n'a pas voté au premier tour de 2022, et l'abstention remonte à chaque présidentielle depuis 2007</h1>
+<p>Vingt ans d'abstention aux élections françaises, recalculés à partir des résultats par bureau de vote du ministère de l'Intérieur (« Données des élections agrégées », data.gouv.fr). Cliquez sur un département ou un scrutin pour filtrer la page.</p>
+<p class="note">Périmètre : les 100 départements présents dans tous les scrutins depuis 2002 (métropole, Guadeloupe, Martinique, Guyane, La Réunion). Taux d'abstention = abstentions ÷ inscrits ; les personnes non inscrites ne sont pas comptées.</p>
+
+<source-view name="scrutins">
+select id_election,
+  cast(left(id_election, 4) as integer) as annee,
+  case split_part(id_election, '_', 2) when 'pres' then 'Présidentielle' when 'legi' then 'Législatives'
+    when 'euro' then 'Européennes' when 'regi' then 'Régionales' else 'Municipales' end as scrutin,
+  case when code_departement in ('ZA', '971') then 'Guadeloupe' when code_departement in ('ZB', '972') then 'Martinique'
+    when code_departement in ('ZC', '973') then 'Guyane' when code_departement in ('ZD', '974') then 'La Réunion'
+    else libelle_departement end as departement,
+  inscrits, abstentions, coalesce(blancs, 0) + coalesce(nuls, 0) as blancs_nuls, exprimes
+from elections_fr_general_results
+where (regexp_matches(code_departement, '^([0-9]{2}|2[AB])$') or code_departement in ('ZA', 'ZB', 'ZC', 'ZD', '971', '972', '973', '974'))
+  and (regexp_matches(id_election, '_(pres|legi|euro|regi)_t1$') or id_election in ('2014_muni_t1', '2020_muni_t1', '2026_muni_t1'))
+</source-view>
+
+<source-view name="pres_t1">
+select cast(left(id_election, 4) as integer) as annee,
+  case when code_departement = 'ZA' then 'Guadeloupe' when code_departement = 'ZB' then 'Martinique'
+    when code_departement = 'ZC' then 'Guyane' when code_departement = 'ZD' then 'La Réunion' else libelle_departement end as departement,
+  inscrits, abstentions
+from elections_fr_general_results
+where id_election like '%_pres_t1'
+  and (regexp_matches(code_departement, '^([0-9]{2}|2[AB])$') or code_departement in ('ZA', 'ZB', 'ZC', 'ZD'))
+</source-view>
+
+<source-view name="pres_t2">
+select cast(left(id_election, 4) as integer) as annee, inscrits, abstentions,
+  coalesce(blancs, 0) + coalesce(nuls, 0) as blancs_nuls, exprimes
+from elections_fr_general_results
+where id_election like '%_pres_t2'
+  and (regexp_matches(code_departement, '^([0-9]{2}|2[AB])$') or code_departement in ('ZA', 'ZB', 'ZC', 'ZD'))
+</source-view>
+
+<source-view name="communes_2022">
+select case when ins < 250 then '1. Moins de 250' when ins < 1000 then '2. 250 à 999' when ins < 3500 then '3. 1 000 à 3 499'
+    when ins < 10000 then '4. 3 500 à 9 999' when ins < 30000 then '5. 10 000 à 29 999'
+    when ins < 100000 then '6. 30 000 à 99 999' else '7. 100 000 et plus' end as taille,
+  ins as inscrits, ab as abstentions
+from (select code_commune, sum(inscrits) as ins, sum(abstentions) as ab
+      from elections_fr_general_results
+      where id_election = '2022_pres_t1' and regexp_matches(code_departement, '^([0-9]{2}|2[AB])$')
+      group by code_commune)
+</source-view>
+
+<bi-row>
+  <score-card title="Abstention, 1er tour 2022" table="pres_t1" measure="sum(case when annee = 2022 then abstentions end) / sum(case when annee = 2022 then inscrits end)" format="pct"></score-card>
+  <score-card title="Abstentionnistes, 1er tour 2022" table="pres_t1" measure="sum(case when annee = 2022 then abstentions end)" format="int"></score-card>
+  <score-card title="Point bas : 1er tour 2007" table="pres_t1" measure="sum(case when annee = 2007 then abstentions end) / sum(case when annee = 2007 then inscrits end)" format="pct"></score-card>
+  <score-card title="Sans choix exprimé, 2d tour 2022" table="pres_t2" measure="sum(case when annee = 2022 then abstentions + blancs_nuls end) / sum(case when annee = 2022 then inscrits end)" format="pct"></score-card>
+</bi-row>
+
+<h2>L'abstention au premier tour remonte depuis 2007</h2>
+<bar-chart title="Abstention au 1er tour de la présidentielle (% des inscrits)" table="pres_t1" measure="sum(abstentions) / sum(inscrits) as Abstention" by="annee" sort-by="annee" format="pct" labels height="280px" download></bar-chart>
+
+<h2>La présidentielle reste le scrutin qui mobilise le plus</h2>
+<p>Les législatives anticipées de 2024 ont rompu vingt ans de hausse. Les régionales de 2021 détiennent le record : deux inscrits sur trois n'ont pas voté.</p>
+<data-table title="Abstention au 1er tour selon le scrutin (% des inscrits)" table="scrutins" by="annee" breakdown-by="scrutin" measure="sum(abstentions) / sum(inscrits) as Abstention" format="pct:heatmap" sort-by="annee" limit="30" download></data-table>
+<p class="note">Les municipales d'avant 2014 (résultats partiels) et les scrutins cantonaux et départementaux (qui ne couvrent pas tout le territoire) ne sont pas repris.</p>
+
+<h2>Plus la commune est petite, plus on vote</h2>
+<bar-chart title="Abstention au 1er tour 2022 selon le nombre d'inscrits de la commune (métropole)" table="communes_2022" measure="sum(abstentions) / sum(inscrits) as Abstention" by="taille" sort-by="taille" format="pct" labels height="280px"></bar-chart>
+
+<h2>Au second tour, un inscrit sur trois ne choisit plus aucun finaliste</h2>
+<bar-chart title="Second tour de la présidentielle : répartition des inscrits" table="pres_t2" measure="sum(abstentions) as Abstention, sum(blancs_nuls) as Blancs_et_nuls, sum(exprimes) as Exprimes" by="annee" sort-by="annee" stacked="percent" format="int" height="300px"></bar-chart>
+
+<h2>Du Gers à la Haute-Corse, dix-huit points d'écart en métropole</h2>
+<bi-row>
+  <bar-chart title="Les 15 départements qui s'abstiennent le plus, 1er tour 2022" table="pres_t1" measure="sum(case when annee = 2022 then abstentions end) / sum(case when annee = 2022 then inscrits end) as Abstention" by="departement" sort-by="Abstention desc" limit="15" horizontal format="pct" labels height="460px"></bar-chart>
+  <bar-chart title="Les 15 qui s'abstiennent le moins" table="pres_t1" measure="sum(case when annee = 2022 then abstentions end) / sum(case when annee = 2022 then inscrits end) as Abstention" by="departement" sort-by="Abstention asc" limit="15" horizontal format="pct" labels height="460px"></bar-chart>
+</bi-row>
+<data-table title="Abstention au 1er tour de la présidentielle par département" table="pres_t1" by="departement" breakdown-by="annee" measure="sum(abstentions) / sum(inscrits) as Abstention" format="pct:heatmap" limit="100" search max-height="480px" download></data-table>
+
+<p class="note">Source : ministère de l'Intérieur, Données des élections agrégées (data.gouv.fr), Licence Ouverte 2.0.</p>
