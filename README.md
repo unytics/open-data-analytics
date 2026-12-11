@@ -26,10 +26,12 @@ scripts/validate.py            schema of meta.yaml and sources, shape, size and 
                                (check_artifact, shared with the MCP server)
 scripts/build_site.py          builds _site/: the Host on every page, gallery, source pages, artifact pages,
                                pages to download, CSP, theme, footer
+pagefind.yml                   one search index for English and French pages (force_language)
 scripts/host.js                the Host: embedDashboard + createDuckDBEngine, navigation without reload, theme
 scripts/render.mjs             renders each artifact in its frame, fails on any error (frame, Host, console),
                                captures thumbnails, writes a summary of the failures to $GITHUB_STEP_SUMMARY
-scripts/check_site.mjs         smoke test: gallery, search, source pages, navigation without reload, light/dark
+scripts/check_site.mjs         smoke test: gallery, filters, search, source pages, navigation without reload,
+                               width on a phone, light/dark
 scripts/theme_check.mjs        the light/dark checks of render.mjs and check_site.mjs
 scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB (run by hand)
 scripts/bump_bi_components.py  moves the gallery to another version of BI Components, in one command
@@ -83,6 +85,12 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   version" block, for search engines, Pagefind and screen readers) and a "Download the HTML" link.
 - **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
   `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
+- **The gallery** (`/`): what the site is and the address of the MCP connector at the top, then a catalogue: the
+  Pagefind search, filters by topic and language (topics come from the tags of `meta.yaml`, `TOPICS` in
+  `build_site.py`; `host.js` hides the other cards, nothing is fetched), compact rows of dashboards, and "Use it in
+  Claude" in three steps. Pagefind builds one index for both languages (`pagefind.yml`), so a search from any page
+  finds the French and English dashboards; the page of an artifact puts its text in a `<section>` (Pagefind skips
+  `<footer>`).
 - **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
   the page (link to unytics.io/bi-components), and the GitHub repository.
 - **Audience**: Plausible (`data-domain="unytics.io"`, the site of BI Components, filtered by hostname), in the

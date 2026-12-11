@@ -30,7 +30,7 @@ def test_every_artifact_page_is_the_host_with_its_attributions():
         assert f'<title>{build_site.E(meta["title"])}: Open Data Analytics</title>' in out
         assert 'id="oda-stage"' in out and 'id="oda-main"' in out and 'id="oda-after"' in out
         assert f'href="/artifacts/{aid}/{aid}.html" download="{aid}.html"' in out
-        footer = out[out.index('<footer class="oda-footer"'):]
+        footer = out[out.index('<section class="oda-footer"'):]
         for sid in meta["sources"]:
             assert SOURCES[sid]["attribution"].replace("'", "&#x27;") in footer, (aid, sid)
             assert SOURCES[sid]["licence_url"] in footer
@@ -95,3 +95,18 @@ def test_build_writes_the_site(tmp_path):
         assert (site / "sources" / sid / "index.html").exists()
         if s.get("mirror"):
             assert (site / s["mirror"]).exists()
+
+
+def test_the_gallery_has_filters_and_the_connector():
+    out = build_site.home_page(ARTIFACTS, SOURCES, CSP)
+    assert out.count('<article class="card"') == len(ARTIFACTS)
+    assert build_site.MCP_URL in out and 'id="claude"' in out
+    for topic in {t for m in ARTIFACTS.values() for t in build_site.topics_of(m)}:
+        assert f'data-oda-filter="topic" data-value="{topic}"' in out
+    for lang in {m["lang"] for m in ARTIFACTS.values()}:
+        assert f'data-oda-filter="lang" data-value="{lang}"' in out
+
+
+def test_topics_from_tags_in_both_languages():
+    assert build_site.topics_of({"tags": ["énergie", "prix"]}) == ["Energy", "Prices"]
+    assert build_site.topics_of({"tags": ["something new"]}) == ["Other"]

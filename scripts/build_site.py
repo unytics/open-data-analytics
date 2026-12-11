@@ -6,7 +6,8 @@ The site is one Host (assets/host.js, see scripts/host.js) on every page, with n
 artifact is a fragment (artifacts/<id>/dashboard.html) that the Host shows with embedDashboard of BI Components in a
 sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 
-- /index.html: the gallery (cards: thumbnail, title, description, sources) and the Pagefind search box;
+- /index.html: the gallery: the promise and the MCP connector, the Pagefind search, filters by topic and language
+  (host.js), compact rows of dashboards (thumbnail, title, description, language, topics, sources), how to use it in Claude;
 - /artifacts/<id>/index.html: the page of an artifact, for direct links, search engines and Pagefind: its title,
   description, sources with their licences and attributions, the text of the fragment, and the Host that shows it;
 - /artifacts/<id>/dashboard.html: the fragment, which the Host fetches;
@@ -114,7 +115,9 @@ THEME_JS = f"""// The light/dark switch of the gallery (scripts/build_site.py). 
     for (var i = 0; i < buttons.length; i++) {{
       var dark = root.getAttribute('data-theme') === 'dark';
       buttons[i].setAttribute('aria-pressed', dark ? 'true' : 'false');
-      buttons[i].textContent = dark ? buttons[i].getAttribute('data-light-label') : buttons[i].getAttribute('data-dark-label');
+      var label = buttons[i].querySelector('.oda-theme-label') || buttons[i];
+      label.textContent = dark ? buttons[i].getAttribute('data-light-label') : buttons[i].getAttribute('data-dark-label');
+      buttons[i].setAttribute('aria-label', label.textContent);
     }}
   }}
   apply(stored());
@@ -131,88 +134,187 @@ THEME_JS = f"""// The light/dark switch of the gallery (scripts/build_site.py). 
 }})();
 """
 
-
 def theme_button(lang: str = "en") -> str:
     fr = lang == "fr"
     dark, light = ("Mode sombre", "Mode clair") if fr else ("Dark mode", "Light mode")
     return (f'<button type="button" class="oda-theme" data-oda-theme-toggle aria-pressed="false" '
-            f'data-dark-label="{dark}" data-light-label="{light}">{dark}</button>')
-
-
-THEME_BUTTON_CSS = """.oda-theme{font:inherit;font-size:13px;line-height:1.2;padding:4px 10px;border-radius:999px;cursor:pointer;
-color:inherit;background:transparent;border:1px solid color-mix(in srgb,CanvasText 25%,transparent)}
-.oda-theme:hover{background:color-mix(in srgb,CanvasText 8%,transparent)}"""
+            f'data-dark-label="{dark}" data-light-label="{light}"><span class="oda-theme-label">{dark}</span></button>')
 
 
 # --- Styles ---------------------------------------------------------------------------------------------------
+#
+# The colours of BI Components (cyan #0891b2 / #0e7490 on slate, unytics.io/bi-components), light by default and
+# dark when <html data-theme="dark">. One definition per colour; Inter is the only font (from jsDelivr, as before).
 
-SITE_CSS = f"""
+BASE_CSS = f"""
 @font-face{{font-family:Inter;src:url("{INTER}") format("woff2");font-weight:100 900;font-display:swap}}
-/* Light by default, dark when <html data-theme="dark"> (theme.js): system colours follow color-scheme */
-:root{{color-scheme:light}}
-:root[data-theme="dark"]{{color-scheme:dark}}
-:root{{--ink:CanvasText;--muted:color-mix(in srgb,CanvasText 64%,Canvas);--rule:color-mix(in srgb,CanvasText 14%,Canvas);--panel:color-mix(in srgb,CanvasText 4%,Canvas);--accent:light-dark(#2563eb,#8ab4ff)}}
-*{{box-sizing:border-box}}
-body{{margin:0;font:16px/1.55 Inter,system-ui,sans-serif;color:var(--ink);background:Canvas}}
-a{{color:var(--accent)}}
-.wrap{{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}}
-header.site{{border-bottom:1px solid var(--rule)}}
-header.site .wrap{{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:14px;padding-bottom:14px}}
-header.site a.home{{font-weight:700;color:var(--ink);text-decoration:none;letter-spacing:-.01em}}
-header.site nav{{display:flex;gap:18px;font-size:14px}}
-header.site nav a{{color:var(--muted);text-decoration:none}}
-header.site nav a:hover{{color:var(--ink)}}
-header.site .end{{display:flex;align-items:center;gap:18px;flex-wrap:wrap}}
-h1{{font-size:clamp(28px,4vw,40px);line-height:1.1;letter-spacing:-.02em;margin:36px 0 10px}}
-h2{{font-size:22px;letter-spacing:-.01em;margin:36px 0 12px}}
-.lede{{max-width:70ch;color:var(--muted);margin:0 0 24px;font-size:17px}}
-.search{{margin:0 0 28px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:22px;margin:0 0 40px}}
-.card{{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:10px;overflow:hidden;background:Canvas;transition:box-shadow .15s}}
-.card:hover{{box-shadow:0 4px 18px color-mix(in srgb,CanvasText 12%,transparent)}}
-.card a.thumb{{display:block;aspect-ratio:16/10;background:var(--panel);border-bottom:1px solid var(--rule)}}
-.card img{{display:block;width:100%;height:100%;object-fit:cover;object-position:top}}
-.card .body{{padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1}}
-.card h3{{font-size:17px;line-height:1.3;margin:0}}
-.card h3 a{{color:var(--ink);text-decoration:none}}
-.card h3 a:hover{{text-decoration:underline}}
-.card p{{margin:0;font-size:14px;color:var(--muted)}}
-.chips{{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:4px}}
-.chip{{font-size:12px;padding:2px 8px;border-radius:999px;background:var(--panel);border:1px solid var(--rule);color:var(--muted);text-decoration:none}}
-a.chip:hover{{color:var(--ink)}}
-.lang{{font-size:11px;font-weight:600;text-transform:uppercase;color:var(--muted)}}
-table{{border-collapse:collapse;width:100%;font-size:14px;margin:0 0 24px}}
-th,td{{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}}
-th{{color:var(--muted);font-weight:600}}
-dl.facts{{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:0 0 24px;font-size:15px}}
+:root{{color-scheme:light;--bg:#fff;--ink:#0f172a;--muted:#475569;--rule:#e2e8f0;--panel:#f1f5f9;--tint:#ecf8fb;--accent:#0e7490;--fill:#0e7490;--on-fill:#fff;--warm:#b45332;--focus:#0891b2}}
+:root[data-theme="dark"]{{color-scheme:dark;--bg:#0b1120;--ink:#e2e8f0;--muted:#94a3b8;--rule:#1e293b;--panel:#111a2e;--tint:#0d2230;--accent:#5fd4e8;--fill:#22b8d4;--on-fill:#06222b;--warm:#f0956f;--focus:#5fd4e8}}
+*{{box-sizing:border-box;min-width:0}}
+html{{scroll-padding-top:16px}}
+body{{margin:0;font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);overflow-x:clip;-webkit-text-size-adjust:100%}}
+a{{color:var(--accent);text-underline-offset:2px}}
+:focus-visible{{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}}
+img{{max-width:100%}}
+.wrap{{max-width:1240px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-left,0px));padding-inline:clamp(16px,4vw,40px)}}
+.sr-only{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+.skip{{position:absolute;left:12px;top:-60px;z-index:10;background:var(--fill);color:var(--on-fill);padding:8px 12px;border-radius:6px}}
+.skip:focus{{top:12px}}
+/* Header: the mark and name, the sections, the light/dark switch; on a phone the sections take their own line */
+header.site{{border-bottom:1px solid var(--rule);background:var(--bg)}}
+header.site .wrap{{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px 28px;min-height:60px}}
+a.home{{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;color:var(--ink);text-decoration:none;letter-spacing:-.01em;white-space:nowrap}}
+a.home svg{{flex:none}}
+header.site nav{{display:flex;gap:4px;font-size:15px;overflow-x:auto;scrollbar-width:none}}
+header.site nav a{{color:var(--muted);text-decoration:none;padding:8px 10px;border-radius:6px;white-space:nowrap}}
+header.site nav a:hover{{color:var(--ink);background:var(--panel)}}
+header.site nav a[aria-current="page"]{{color:var(--ink);font-weight:600}}
+.oda-theme{{display:inline-flex;align-items:center;gap:8px;font:inherit;font-size:14px;line-height:1;min-height:36px;padding:0 12px;border-radius:999px;cursor:pointer;color:var(--ink);background:transparent;border:1px solid var(--rule)}}
+.oda-theme::before{{content:"";width:14px;height:14px;border-radius:50%;border:1.5px solid currentColor;background:linear-gradient(90deg,currentColor 50%,transparent 50%)}}
+.oda-theme:hover{{background:var(--panel)}}
+@media(max-width:720px){{header.site .wrap{{grid-template-columns:1fr auto;padding-top:10px}}header.site nav{{grid-column:1/-1;grid-row:2;margin:0 -10px;padding-bottom:4px}}.oda-theme-label{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}.oda-theme{{width:40px;justify-content:center;padding:0}}}}
+/* Text */
+h1{{font-size:clamp(30px,4.4vw,48px);line-height:1.08;letter-spacing:-.025em;margin:0 0 14px;font-weight:750}}
+h2{{font-size:clamp(21px,2.4vw,26px);line-height:1.2;letter-spacing:-.015em;margin:0 0 12px}}
+h3{{font-size:17px;line-height:1.3;margin:0}}
+.lede{{max-width:62ch;color:var(--muted);margin:0 0 20px;font-size:clamp(16px,1.6vw,18px)}}
+.page{{padding-top:clamp(24px,4vw,48px);padding-bottom:8px}}
+section.block{{margin:clamp(36px,5vw,64px) 0}}
+/* Buttons and badges */
+.btn{{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:0 16px;border-radius:8px;font:inherit;font-size:15px;font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;border:1px solid var(--fill);background:var(--fill);color:var(--on-fill)}}
+.btn:hover{{filter:brightness(1.08)}}
+.btn.ghost{{background:transparent;color:var(--ink);border-color:var(--rule)}}
+.btn.ghost:hover{{background:var(--panel);filter:none}}
+.badge{{display:inline-flex;align-items:center;font-size:12px;font-weight:600;line-height:1;padding:4px 7px;border-radius:5px;background:var(--panel);color:var(--muted);white-space:nowrap}}
+.badge.lang{{background:var(--tint);color:var(--accent)}}
+.meta{{display:flex;flex-wrap:wrap;gap:6px;align-items:center}}
+.src{{font-size:13px;color:var(--muted);text-decoration:none}}
+a.src:hover{{color:var(--accent);text-decoration:underline}}
+/* Filters of the gallery (host.js): the count and the empty state */
+.count{{font-size:14px;color:var(--muted);margin:0}}
+.empty{{padding:28px;border:1px dashed var(--rule);border-radius:10px;color:var(--muted);text-align:center}}
+.card[hidden],.empty[hidden]{{display:none!important}}
+/* Search (Pagefind) */
+.search{{margin:0}}
+.pagefind-ui{{--pagefind-ui-font:Inter,system-ui,sans-serif;--pagefind-ui-primary:var(--accent);--pagefind-ui-text:var(--ink);--pagefind-ui-background:var(--bg);--pagefind-ui-border:var(--rule);--pagefind-ui-tag:var(--panel);--pagefind-ui-border-width:1px;--pagefind-ui-border-radius:10px;--pagefind-ui-scale:.82}}
+.pagefind-ui .pagefind-ui__search-input{{font-weight:400!important}}
+.pagefind-ui .pagefind-ui__search-input::placeholder{{color:var(--muted)!important;opacity:1!important}}
+.pagefind-ui .pagefind-ui__result-excerpt mark{{background:color-mix(in srgb,var(--fill) 25%,transparent);color:inherit}}
+.pagefind-ui .pagefind-ui__result-thumb{{border-radius:6px;overflow:hidden}}
+.pagefind-ui .pagefind-ui__drawer{{gap:0 40px}}
+.pagefind-ui fieldset{{border:0;padding:0;margin:0}}
+/* Use it in Claude */
+.steps{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:20px 0 0;padding:0;list-style:none;counter-reset:step}}
+.steps li{{counter-increment:step;padding:20px;border-radius:12px;background:var(--bg);border:1px solid var(--rule)}}
+.steps li::before{{content:counter(step);display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--fill);color:var(--on-fill);font-weight:700;font-size:14px;margin-bottom:10px}}
+.steps h3{{margin-bottom:6px}}
+.steps p{{margin:0;color:var(--muted);font-size:15px}}
+.copy{{display:flex;gap:6px;margin-top:12px}}
+.copy input{{flex:1;font:inherit;font-size:14px;min-height:40px;padding:0 10px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}}
+.copy .btn{{min-height:40px}}
+@media(max-width:860px){{.steps{{grid-template-columns:minmax(0,1fr)}}}}
+/* Tables */
+.scroll{{overflow-x:auto;margin:0 0 24px}}
+table{{border-collapse:collapse;width:100%;font-size:15px}}
+th,td{{text-align:left;padding:10px 12px;border-bottom:1px solid var(--rule);vertical-align:top}}
+th{{color:var(--muted);font-weight:600;font-size:13px}}
+td.num{{text-align:right;font-variant-numeric:tabular-nums}}
+@media(max-width:640px){{table.stack thead{{display:none}}table.stack tr{{display:grid;padding:12px 0;border-bottom:1px solid var(--rule)}}table.stack td{{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}}table.stack td::before{{content:attr(data-l);color:var(--muted);text-align:left}}table.stack td:first-child{{font-weight:600;text-align:left}}table.stack td:first-child::before{{content:none}}}}
+dl.facts{{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 24px;margin:0 0 24px;font-size:15px}}
 dl.facts dt{{color:var(--muted)}}
 dl.facts dd{{margin:0;overflow-wrap:anywhere}}
-code{{font-size:.9em;background:var(--panel);padding:1px 4px;border-radius:4px}}
-pre{{background:var(--panel);padding:12px;border-radius:8px;overflow-x:auto;font-size:13px}}
-footer.site{{border-top:1px solid var(--rule);margin-top:48px;font-size:14px;color:var(--muted)}}
-footer.site .wrap{{padding-top:18px;padding-bottom:28px}}
-footer.site p{{margin:0 0 8px}}
+@media(max-width:560px){{dl.facts{{grid-template-columns:minmax(0,1fr);gap:2px}}dl.facts dd{{margin-bottom:10px}}}}
+code{{font-size:.88em;background:var(--panel);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}}
+pre{{background:var(--panel);padding:14px;border-radius:8px;overflow-x:auto;font-size:13px}}
+pre code{{background:none;padding:0}}
+/* Footer */
+footer.site{{border-top:1px solid var(--rule);margin-top:64px;font-size:14px;color:var(--muted);background:var(--panel)}}
+footer.site .wrap{{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px 40px;padding-top:28px;padding-bottom:32px}}
+footer.site p{{margin:0 0 8px;max-width:60ch}}
 footer.site a{{color:inherit}}
-.oda-legal{{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}}
-/* The page of an artifact: a line above the frame, the frame (#oda-stage, kept from page to page), the facts below */
-.oda-crumbs{{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;margin:16px 0 0;font-size:14px;color:var(--muted)}}
-.oda-crumbs a{{color:var(--muted)}}
-.oda-crumbs h1{{font-size:14px;font-weight:600;letter-spacing:0;line-height:1.4;margin:0;color:var(--ink)}}
-#oda-stage{{min-height:60vh;margin-top:4px}}
+footer.site a:hover{{color:var(--ink)}}
+footer.site .links{{display:flex;flex-direction:column;gap:6px}}
+.oda-legal{{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;grid-column:1/-1;margin:0}}
+@media(max-width:640px){{footer.site .wrap{{grid-template-columns:minmax(0,1fr)}}}}
+/* The page of an artifact: a bar above the frame, the frame (#oda-stage, kept from page to page), the facts below */
+.oda-bar{{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;padding:14px 0 12px}}
+.oda-crumbs{{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-size:15px;color:var(--muted);min-width:0}}
+.oda-crumbs a{{color:var(--muted);text-decoration:none}}
+.oda-crumbs a:hover{{color:var(--accent);text-decoration:underline}}
+.oda-crumbs h1{{font-size:15px;font-weight:600;letter-spacing:0;line-height:1.4;margin:0;color:var(--ink)}}
+.oda-actions{{display:flex;flex-wrap:wrap;gap:8px}}
+.oda-actions .btn{{min-height:36px;font-size:14px;padding:0 12px}}
+#oda-stage{{min-height:60vh}}
 #oda-stage[hidden]{{display:none}}
-#oda-stage iframe{{display:block;width:100%;border:0}}
-.oda-footer{{margin:28px 0 0;padding:18px 0 4px;border-top:1px solid var(--rule);font-size:14px;color:var(--muted);max-width:110ch}}
-.oda-footer p{{margin:0 0 8px}}
-.oda-footer a{{color:inherit}}
-.oda-footer ul{{margin:0 0 8px;padding-left:1.2em}}
-.oda-footer .oda-nav{{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}}
-.oda-footer details{{margin:10px 0 0}}
-.oda-footer summary{{cursor:pointer}}
-.oda-text{{margin:8px 0 0;color:var(--ink)}}
+#oda-stage iframe{{display:block;width:100%;border:0;border-radius:12px}}
+.oda-footer{{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px 48px;margin:32px 0 0;padding:28px 0 0;border-top:1px solid var(--rule);font-size:15px}}
+.oda-footer h2{{font-size:17px;margin:0 0 8px}}
+.oda-footer p{{margin:0 0 10px;color:var(--muted)}}
+.oda-footer ul{{margin:0 0 10px;padding-left:1.1em;color:var(--muted)}}
+.oda-footer li{{margin-bottom:6px}}
+.oda-footer .reuse p{{font-size:14px}}
+.oda-footer details{{grid-column:1/-1;border-top:1px solid var(--rule);padding-top:14px}}
+.oda-footer summary{{cursor:pointer;font-weight:600}}
+.oda-text{{margin:8px 0 0;color:var(--ink);max-width:75ch}}
 .oda-text h2,.oda-text h3{{font-size:16px;margin:12px 0 4px}}
-{THEME_BUTTON_CSS.replace("{", "{{").replace("}", "}}")}
-.pagefind-ui{{--pagefind-ui-font:Inter,system-ui,sans-serif;--pagefind-ui-primary:var(--accent);--pagefind-ui-text:var(--ink);--pagefind-ui-background:Canvas;--pagefind-ui-border:var(--rule);--pagefind-ui-tag:var(--panel);--pagefind-ui-border-radius:8px;--pagefind-ui-scale:.9}}
+@media(max-width:720px){{.oda-footer{{grid-template-columns:minmax(0,1fr)}}#oda-stage iframe{{border-radius:8px}}}}
+/* Cards: shared parts */
+.card{{position:relative;display:flex;flex-direction:column;min-width:0}}
+.card .thumb{{display:block;aspect-ratio:16/10;background:var(--panel);overflow:hidden;border-radius:10px;border:1px solid var(--rule)}}
+.card img{{display:block;width:100%;height:100%;object-fit:cover;object-position:top;transition:transform .25s}}
+.card:hover img{{transform:scale(1.02)}}
+.card h3 a{{color:var(--ink);text-decoration:none}}
+.card h3 a::after{{content:"";position:absolute;inset:0;z-index:1}}
+.card:hover h3 a{{color:var(--accent)}}
+.card .meta a{{position:relative;z-index:2}}
+.card p{{margin:0;font-size:15px;color:var(--muted)}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:32px 28px;margin:16px 0 0}}
+.grid .card h3{{margin:12px 0 6px}}
+.grid .card .meta{{margin-top:10px}}
+@media(prefers-reduced-motion:reduce){{.card img{{transition:none}}.card:hover img{{transform:none}}}}
 """
+
+# The home page is a catalogue: the promise and the connector at the top, filters in a side column (a row of chips
+# on a phone), compact rows of dashboards, then how to use the gallery from Claude.
+HOME_CSS = """
+.intro{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px 48px;align-items:start;padding-bottom:28px}
+.intro h1{font-size:clamp(30px,4vw,46px);max-width:18ch}
+.intro .lede{margin:0}
+.mini{background:var(--tint);border-radius:12px;padding:18px 20px;font-size:15px}
+.mini h2{font-size:17px;margin:0 0 4px}
+.mini p{margin:0;color:var(--muted)}
+.mini .more{margin-top:10px;font-size:14px}
+.finder{border-top:1px solid var(--rule);padding-top:24px}
+.catalog{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px 40px;margin-top:20px}
+.side{position:sticky;top:16px;align-self:start;display:grid;gap:22px}
+.fgroup{display:flex;flex-direction:column;gap:2px}
+.flabel{font-weight:600;font-size:14px;margin:0 0 6px}
+.fbtn{display:flex;justify-content:space-between;align-items:center;gap:8px;font:inherit;font-size:15px;min-height:36px;padding:0 10px;border:0;border-radius:6px;text-align:left;background:transparent;color:var(--ink);cursor:pointer;white-space:nowrap}
+.fbtn:hover{background:var(--panel)}
+.fbtn[aria-pressed="true"]{background:var(--tint);color:var(--accent);font-weight:600}
+.fbtn .n{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.srcs{display:grid;gap:6px;font-size:14px}
+.srcs a{color:var(--muted);text-decoration:none}
+.srcs a:hover{color:var(--accent);text-decoration:underline}
+.results .count{margin:0 0 4px}
+.rows{display:grid;grid-template-columns:minmax(0,1fr)}
+.rows .card{display:grid;grid-template-columns:184px minmax(0,1fr);gap:4px 22px;padding:18px 0;border-bottom:1px solid var(--rule);align-items:start}
+.rows .card .thumb{border-radius:6px}
+.rows .card h3{font-size:18px;letter-spacing:-.01em}
+.rows .card p{font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:4px 0 8px}
+.claude{border-top:1px solid var(--rule);padding-top:36px}
+@media(max-width:860px){.intro{grid-template-columns:minmax(0,1fr)}.catalog{grid-template-columns:minmax(0,1fr)}.side{position:static;gap:10px}
+.fgroup{flex-direction:row;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px}
+.flabel{flex:none;margin:0 4px 0 0;font-size:13px;color:var(--muted);font-weight:500}
+.fbtn{border:1px solid var(--rule);border-radius:999px;min-height:36px;font-size:14px}
+.fbtn{flex:none}.fbtn[aria-pressed="true"]{border-color:var(--accent)}.srcs{display:none}}
+@media(max-width:600px){.mini{display:none}.rows .card{grid-template-columns:112px minmax(0,1fr);gap:2px 14px;padding:16px 0}.rows .card h3{font-size:17px}.rows .card p{font-size:14px}}
+"""
+
+
+def site_css() -> str:
+    return BASE_CSS + HOME_CSS
+
 
 # --- Pages ----------------------------------------------------------------------------------------------------
 #
@@ -220,6 +322,12 @@ footer.site a{{color:inherit}}
 # hidden elsewhere, kept by host.js from page to page) and #oda-after (what comes after the frame), the same footer.
 # host.js swaps #oda-main and #oda-after when the reader follows a link. Every address is absolute (/...): the site
 # lives at the root of its domain, and a content moved to another address by host.js keeps its links.
+
+MCP_URL = SITE_URL + "/mcp"
+CONTRIBUTING_URL = REPO_URL + "/blob/main/CONTRIBUTING.md"
+MARK = ('<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="7" fill="var(--fill)"/>'
+        '<rect x="6" y="13" width="3.4" height="7" rx="1" fill="var(--on-fill)"/><rect x="11.3" y="9" width="3.4" height="11" rx="1" fill="var(--on-fill)"/>'
+        '<rect x="16.6" y="5.5" width="3.4" height="14.5" rx="1" fill="var(--on-fill)"/></svg>')
 
 
 def footer_text(lang: str) -> str:
@@ -231,9 +339,12 @@ def footer_text(lang: str) -> str:
 
 
 def layout(title: str, body: str, *, csp: str, after: str = "", description: str = "", lang: str = "en",
-           pagefind_body: bool = False) -> str:
+           pagefind_body: bool = False, section: str = "") -> str:
     pf = " data-pagefind-body" if pagefind_body else ""
     desc = f'<meta name="description" content="{E(description)}">\n' if description else ""
+    def nav(href: str, label: str, key: str) -> str:
+        current = ' aria-current="page"' if key == section else ""
+        return f'<a href="{href}"{current}>{label}</a>'
     return f"""<!DOCTYPE html>
 <html lang="{E(lang)}" data-theme="light">
 <head>
@@ -246,12 +357,13 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>
+<a class="skip" href="#oda-main">Skip to content</a>
 <header class="site"><div class="wrap">
-<a class="home" href="/">Open Data Analytics</a>
-<div class="end"><nav><a href="/">Gallery</a><a href="/sources/">Sources</a><a href="{REPO_URL}">GitHub</a><a href="{BI_URL}">BI Components</a></nav>
-{theme_button()}</div>
+<a class="home" href="/">{MARK}<span>Open Data Analytics</span></a>
+<nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/#claude", "Use in Claude", "")}{nav(REPO_URL, "GitHub", "")}</nav>
+{theme_button()}
 </div></header>
-<main class="wrap" id="oda-main"{pf}>
+<main id="oda-main" tabindex="-1"{pf}>
 {body}
 </main>
 <div class="wrap" id="oda-stage" hidden></div>
@@ -260,17 +372,46 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 </div>
 <footer class="site" id="oda-site-footer" lang="{E(lang)}"><div class="wrap">
 <p>{footer_text(lang)}</p>
-<p class="oda-legal"><a href="{UNYTICS_URL}">© {dt.date.today().year} Unytics</a><span aria-hidden="true">·</span><a href="{BI_URL}">{'Fait avec BI Components' if lang == 'fr' else 'Made with BI Components'} {BI_COMPONENTS_VERSION}</a><span aria-hidden="true">·</span><a href="{REPO_URL}">GitHub</a></p>
+<p class="links"><a href="/sources/">Sources and licences</a><a href="{CONTRIBUTING_URL}">Contribute</a><a href="{BI_URL}">BI Components</a></p>
+<p class="oda-legal"><a href="{UNYTICS_URL}">© {dt.date.today().year} Unytics</a><a href="{BI_URL}">{'Fait avec BI Components' if lang == 'fr' else 'Made with BI Components'} {BI_COMPONENTS_VERSION}</a><a href="{REPO_URL}">GitHub</a></p>
 </div></footer>
 </body>
 </html>
 """
 
 
-def source_chips(meta: dict, sources: dict[str, dict]) -> str:
-    return "".join(
-        f'<a class="chip" href="/sources/{E(sid)}/">{E(sources[sid]["title"])}</a>'
-        for sid in meta.get("sources", []) if sid in sources)
+# Topics of the gallery, from the tags of meta.yaml (English or French): the filters of the home page
+TOPICS = {
+    "Climate": {"climate", "co2", "climat"},
+    "Energy": {"energy", "énergie", "electricity", "électricité", "renewables"},
+    "Prices": {"prix", "prices", "price"},
+    "Housing": {"logement", "housing", "real estate", "immobilier"},
+    "Transport": {"transport", "sécurité routière", "road safety"},
+    "Earth": {"earth", "earthquakes", "séismes"},
+}
+LANGS = {"en": "English", "fr": "Français"}
+
+
+def topics_of(meta: dict) -> list[str]:
+    tags = {str(t).lower() for t in meta.get("tags", [])}
+    return [name for name, words in TOPICS.items() if tags & words] or ["Other"]
+
+
+def short_source(title: str) -> str:
+    return re.split(r"[,(]", title)[0].strip()
+
+
+def source_links(meta: dict, sources: dict[str, dict]) -> str:
+    seen, out = set(), []
+    for sid in meta.get("sources", []):
+        if sid not in sources:
+            continue
+        name = short_source(sources[sid]["title"])
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append(f'<a class="src" href="/sources/{E(sid)}/" title="{E(sources[sid]["title"])}">{E(name)}</a>')
+    return "".join(out)
 
 
 def card(aid: str, meta: dict, sources: dict[str, dict]) -> str:
@@ -278,55 +419,108 @@ def card(aid: str, meta: dict, sources: dict[str, dict]) -> str:
     # Always linked: the render step writes the thumbnail into _site even when the repository has none yet.
     img = f'<img src="/artifacts/{aid}/thumbnail.png" alt="" loading="lazy" width="600" height="375">'
     lang = E(meta.get("lang", ""))
-    return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}">
+    topics = topics_of(meta)
+    badges = (f'<span class="badge lang" title="{E(LANGS.get(meta.get("lang", ""), ""))}">{lang.upper()}</span>'
+              + "".join(f'<span class="badge">{E(t)}</span>' for t in topics))
+    return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}" data-topics="{E(' '.join(topics))}">
 <a class="thumb" href="{href}" tabindex="-1" aria-hidden="true">{img}</a>
 <div class="body">
-<span class="lang">{lang}</span>
 <h3><a href="{href}" hreflang="{lang}">{E(meta['title'])}</a></h3>
 <p>{E(meta['description'])}</p>
-<div class="chips">{source_chips(meta, sources)}</div>
+<div class="meta">{badges}{source_links(meta, sources)}</div>
 </div>
 </article>"""
 
 
+def filters(artifacts: dict[str, dict]) -> str:
+    """The topic and language buttons of the home page (host.js hides the cards that do not match)."""
+    topics: dict[str, int] = {}
+    langs: dict[str, int] = {}
+    for m in artifacts.values():
+        for t in topics_of(m):
+            topics[t] = topics.get(t, 0) + 1
+        langs[m.get("lang", "en")] = langs.get(m.get("lang", "en"), 0) + 1
+    n = len(artifacts)
+
+    def group(name: str, label: str, items: list[tuple[str, str, int]]) -> str:
+        buttons = "".join(
+            f'<button type="button" class="fbtn" data-oda-filter="{name}" data-value="{E(v)}" aria-pressed="{"true" if not v else "false"}">'
+            f'<span>{E(text)}</span><span class="n">{c}</span></button>' for v, text, c in items)
+        return f'<div class="fgroup" role="group" aria-labelledby="f-{name}"><span class="flabel" id="f-{name}">{label}</span>{buttons}</div>'
+    order = [t for t in [*TOPICS, "Other"] if t in topics]
+    return (group("topic", "Topic", [("", "All", n), *[(t, t, topics[t]) for t in order]])
+            + group("lang", "Language", [("", "All", n), *[(k, LANGS.get(k, k), langs[k]) for k in sorted(langs)]]))
+
+
+def claude_steps() -> str:
+    return f"""<ol class="steps">
+<li><h3>Add the connector</h3><p>In Claude: Settings, Connectors, Add custom connector. No account or key.</p>
+<div class="copy"><label class="sr-only" for="oda-mcp-url">Address of the connector</label><input id="oda-mcp-url" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url">Copy</button></div></li>
+<li><h3>Ask about open data</h3><p>Claude searches this catalog or the web for a dataset, analyses it with DuckDB and draws a live dashboard in the conversation.</p></li>
+<li><h3>Publish it here</h3><p>Ask Claude to propose the dashboard to the gallery: it opens a pull request that a person reviews. Or <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p></li>
+</ol>"""
+
+
 def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     order = sorted(artifacts, key=lambda a: (str(artifacts[a].get("created")), a), reverse=True)
-    cards = "\n".join(card(a, artifacts[a], sources) for a in order)
-    body = f"""<h1>Open Data Analytics</h1>
-<p class="lede">A gallery of dashboards on public data: fuel prices, electricity, earthquakes, road safety,
-housing, energy and climate. Each one is written with <a href="{BI_URL}">BI Components</a>;
-your browser downloads the data and computes every figure with DuckDB-WASM.</p>
+    n, ns = len(artifacts), len(sources)
+    names = sorted({short_source(s["title"]): sid for sid, s in reversed(list(sources.items()))}.items(), key=lambda x: x[0].lower())
+    src_list = "".join(f'<a href="/sources/{E(sid)}/">{E(name)}</a>' for name, sid in names)
+    body = f"""<div class="wrap page">
+<section class="intro">
+<div><h1>Open data, analysed in your browser</h1>
+<p class="lede">{n} dashboards on {ns} public datasets: energy, climate, prices, housing, road safety. Your browser
+downloads the data and computes every figure with DuckDB-WASM. Each dashboard is one HTML file written with
+<a href="{BI_URL}">BI Components</a>: download it, change it, or build your own from Claude.</p></div>
+<aside class="mini" aria-labelledby="mini-title"><h2 id="mini-title">Use it in Claude</h2><p>Add this address as a connector, ask a question on open data, get a live dashboard.</p>
+<div class="copy"><label class="sr-only" for="oda-mcp-url-top">Address of the connector</label><input id="oda-mcp-url-top" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url-top">Copy</button></div>
+<p class="more"><a href="#claude">How it works</a></p></aside>
+</section>
+<section class="finder" id="dashboards" aria-label="Dashboards">
 <div class="search" id="search"></div>
-<h2>All dashboards</h2>
-<div class="grid">
-{cards}
+<div class="catalog">
+<div class="side">{filters(artifacts)}<div class="srcs"><span class="flabel">Sources</span>{src_list}<a href="/sources/">All sources and licences</a></div></div>
+<div class="results"><p class="count" data-oda-count aria-live="polite">{n} dashboards</p>
+<div class="rows" data-oda-cards>
+{chr(10).join(card(a, artifacts[a], sources) for a in order)}
 </div>
-<p>{len(artifacts)} dashboards on {len(sources)} <a href="/sources/">sources</a>.
-Want to add one? See <a href="{REPO_URL}#add-an-artifact">how to contribute</a>.</p>"""
-    return layout("Open Data Analytics: dashboards on open data", body, csp=csp,
-                  description="Dashboards on open data, computed in your browser with DuckDB-WASM.")
+<p class="empty" data-oda-empty hidden>No dashboard for these filters.</p></div>
+</div>
+</section>
+<section class="block claude" id="claude" aria-labelledby="claude-title">
+<h2 id="claude-title">Use it in Claude</h2>
+<p class="lede">The gallery is also an MCP server: Claude can search these {ns} sources and the web, query open data with
+DuckDB and build a dashboard with you.</p>
+{claude_steps()}
+</section>
+</div>"""
+    return layout("Open Data Analytics: dashboards on open data", body, csp=csp, section="home",
+                  description="Dashboards on open data, computed in your browser with DuckDB-WASM, and an MCP server to use them in Claude.")
 
 
 def sources_index(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     rows = []
     for sid, s in sources.items():
         users = sum(1 for m in artifacts.values() if sid in m.get("sources", []))
-        rows.append(f'<tr><td><a href="/sources/{E(sid)}/">{E(s["title"])}</a></td><td>{E(s["publisher"])}</td>'
-                    f'<td>{E(s["licence"])}</td><td>{E(s["update_frequency"])}</td><td>{users}</td></tr>')
-    body = f"""<h1>Sources</h1>
-<p class="lede">The catalog of open datasets the dashboards read. Each source is a YAML file in
-<a href="{REPO_URL}/tree/main/sources">sources/</a>; large or browser-unreadable files are mirrored as small
-Parquet files in <a href="{REPO_URL}/tree/main/data">data/</a>.</p>
-<table><thead><tr><th>Source</th><th>Publisher</th><th>Licence</th><th>Updated</th><th>Dashboards</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table>"""
-    return layout("Sources: Open Data Analytics", body, csp=csp)
+        rows.append(f'<tr><td><a href="/sources/{E(sid)}/">{E(s["title"])}</a></td><td data-l="Publisher">{E(s["publisher"])}</td>'
+                    f'<td data-l="Licence">{E(s["licence"])}</td><td data-l="Updated">{E(s["update_frequency"])}</td>'
+                    f'<td data-l="Dashboards" class="num">{users}</td></tr>')
+    body = f"""<div class="wrap page">
+<h1>Sources</h1>
+<p class="lede">The {len(sources)} open datasets the dashboards read, each with its publisher, licence and attribution.
+Each source is a YAML file in <a href="{REPO_URL}/tree/main/sources">sources/</a>; large or browser-unreadable files
+are mirrored as small Parquet files in <a href="{REPO_URL}/tree/main/data">data/</a>.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Source</th><th>Publisher</th><th>Licence</th><th>Updated</th><th class="num">Dashboards</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table></div>
+</div>"""
+    return layout("Sources: Open Data Analytics", body, csp=csp, section="sources")
 
 
 def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     users = [a for a, m in artifacts.items() if sid in m.get("sources", [])]
     cards = "\n".join(card(a, artifacts[a], sources) for a in users)
-    cols = "".join(f"<tr><td><code>{E(str(c['name']))}</code></td><td>{E(str(c['type']))}</td>"
-                   f"<td>{E(str(c['description']))}</td></tr>" for c in s.get("columns", []))
+    cols = "".join(f'<tr><td><code>{E(str(c["name"]))}</code></td><td data-l="Type">{E(str(c["type"]))}</td>'
+                   f'<td data-l="">{E(str(c["description"]))}</td></tr>' for c in s.get("columns", []))
     mirror = ""
     if s.get("mirror"):
         mirror = (f'<dt>Mirror</dt><dd><a href="/{E(s["mirror"])}">{E(s["mirror"])}</a> '
@@ -334,8 +528,10 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
     sql = (f"<h2>How the mirror is made</h2><pre><code>{E(s['mirror_sql'].strip())}</code></pre>"
            if s.get("mirror_sql") else "")
     notes = f"<h2>Notes</h2><p>{E(s['notes'])}</p>" if s.get("notes") else ""
-    body = f"""<h1 data-pagefind-meta="title">{E(s['title'])}</h1>
-<span hidden data-pagefind-filter="type">Source</span>
+    body = f"""<div class="wrap page">
+<p class="oda-crumbs" data-pagefind-ignore><a href="/sources/">Sources</a></p>
+<h1 data-pagefind-meta="title">{E(s['title'])}</h1>
+<span hidden data-pagefind-filter="type:Source"></span>
 <p class="lede">{E(s['description'])}</p>
 <dl class="facts">
 <dt>Publisher</dt><dd>{E(s['publisher'])}</dd>
@@ -346,13 +542,14 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
 <dt>Updated</dt><dd>{E(s['update_frequency'])}</dd>
 {mirror}
 </dl>
-<h2>Dashboards using this source</h2>
-<div class="grid">{cards or '<p>None yet.</p>'}</div>
+<section class="block" data-pagefind-ignore><h2>Dashboards using this source</h2>
+<div class="grid">{cards or '<p>None yet.</p>'}</div></section>
 <h2>Key columns</h2>
-<table><thead><tr><th>Column</th><th>Type</th><th>Description</th></tr></thead><tbody>{cols}</tbody></table>
-{sql}{notes}"""
+<div class="scroll"><table class="stack cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th></tr></thead><tbody>{cols}</tbody></table></div>
+{sql}{notes}
+</div>"""
     return layout(f"{s['title']}: Open Data Analytics", body, csp=csp, description=s["description"][:300],
-                  pagefind_body=True)
+                  pagefind_body=True, section="sources")
 
 
 # --- Artifacts --------------------------------------------------------------------------------------------------
@@ -425,6 +622,10 @@ def labels(lang: str) -> dict[str, str]:
         "download": "Télécharger le HTML" if fr else "Download the HTML",
         "code": "Code de la page" if fr else "Page source",
         "text": "Version texte" if fr else "Text version",
+        "reuse": "Réutiliser" if fr else "Reuse",
+        "reuse_text": ("Un seul fichier HTML, qui lit les données publiques depuis votre navigateur : ouvrez-le n'importe où, ou"
+                       " modifiez-le." if fr else "One HTML file that reads the public data from your browser: open it anywhere, or edit it."),
+        "claude": "Faire un tableau de ce genre dans Claude" if fr else "Build one like it in Claude",
         "noscript": ("Ce tableau de bord a besoin de JavaScript : téléchargez le HTML ci-dessous, ou lisez sa version texte."
                      if fr else "This dashboard needs JavaScript: download its HTML below, or read its text version."),
     }
@@ -438,24 +639,30 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
     fragment = (src / aid / "dashboard.html").read_text(encoding="utf-8")
     items = "".join(
         f'<li><a href="/sources/{E(sid)}/" data-pagefind-filter="source">{E(sources[sid]["title"])}</a>: '
-        f'{E(sources[sid]["attribution"])} (<a href="{E(sources[sid]["licence_url"])}">licence</a>)</li>'
+        f'{E(sources[sid]["attribution"])} (<a href="{E(sources[sid]["licence_url"])}">{E(sources[sid]["licence"])}</a>)</li>'
         for sid in meta.get("sources", []))
-    body = f"""<div class="oda-crumbs"><a href="/">{t['gallery']}</a><span aria-hidden="true">›</span><h1>{E(meta['title'])}</h1></div>
-<div data-oda-artifact="{E(aid)}" data-lang="{E(lang)}" data-title="{E(meta['title'])}" hidden></div>
-<noscript><p>{t['noscript']}</p></noscript>
-<span hidden data-pagefind-filter="type">Dashboard</span>
-<span hidden data-pagefind-meta="image">/artifacts/{E(aid)}/thumbnail.png</span>"""
-    after = f"""<footer class="oda-footer" lang="{E(lang)}">
-<p><strong>{t['about']}.</strong> <span data-pagefind-meta="description">{E(meta['description'])}</span></p>
-<p><strong>{t['sources']}</strong></p>
-<ul>{items}</ul>
-<p class="oda-nav"><a href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html" data-oda-download>{t['download']}</a><a href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
+    body = f"""<div class="wrap"><div class="oda-bar">
+<div class="oda-crumbs"><a href="/" data-pagefind-ignore>{t['gallery']}</a><span aria-hidden="true" data-pagefind-ignore>/</span><h1>{E(meta['title'])}</h1></div>
+<div class="oda-actions" data-pagefind-ignore><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html" data-oda-download>{t['download']}</a></div>
+</div>
+<div data-oda-artifact="{E(aid)}" data-lang="{E(lang)}" data-title="{E(meta['title'])}" hidden data-pagefind-filter="type:Dashboard" data-pagefind-meta="image:/artifacts/{E(aid)}/thumbnail.png"></div>
+<noscript><p>{t['noscript']}</p></noscript></div>"""
+    # A <section>, not a <footer>: Pagefind skips <footer> elements, and this is the text of the page
+    after = f"""<section class="oda-footer" lang="{E(lang)}">
+<div><h2>{t['about']}</h2>
+<p>{E(meta['description'])}</p>
+<h2>{t['sources']}</h2>
+<ul>{items}</ul></div>
+<div class="reuse"><h2>{t['reuse']}</h2>
+<p>{t['reuse_text']}</p>
+<p class="oda-actions"><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html">{t['download']}</a><a class="btn ghost" href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
+<p><a href="/#claude">{t['claude']}</a></p></div>
 <details><summary>{t['text']}</summary><div class="oda-text">
 {fragment_text(fragment)}
 </div></details>
-</footer>"""
+</section>"""
     return layout(f"{meta['title']}: Open Data Analytics", body, csp=csp, after=after, description=meta["description"],
-                  lang=lang, pagefind_body=True)
+                  lang=lang, pagefind_body=True, section="home")
 
 
 def download_page(aid: str, meta: dict, sources: dict[str, dict], src: Path = ARTIFACTS_DIR) -> str:
@@ -518,7 +725,7 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
     out.mkdir(parents=True)
     if DATA_DIR.exists():
         shutil.copytree(DATA_DIR, out / "data")
-    write(out / "assets" / "site.css", SITE_CSS)
+    write(out / "assets" / "site.css", site_css())
     write(out / "assets" / "theme.js", THEME_JS)
     write(out / "assets" / "host.js", host_js())
     for aid, meta in artifacts.items():
