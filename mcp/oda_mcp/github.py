@@ -2,7 +2,7 @@
 
 `GitHubWriter` does four things and no more: read a file of the base branch, create a branch, commit files on it
 (one commit, through the Git data API), and open a pull request (with a label when it can). It has no method that
-merges, pushes to the base branch or deletes anything: a human reviews and merges, and the ruleset of `main`
+merges, pushes to the base branch or deletes anything: the daily review of the gallery merges (README.md), and the ruleset of `main`
 (pull request and the `ci` check required) refuses anything else anyway.
 
 Two ways to authenticate:

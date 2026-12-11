@@ -340,16 +340,16 @@ def main(argv: list[str]) -> int:
                 f.write(f"pending_sources={','.join(sources)}\n")
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-                f.write("### Waiting for the mirror by the maintainer (en attente du miroir par le mainteneur)\n\n"
+                f.write("### Waiting for the mirror (en attente du miroir)\n\n"
                         "This pull request is labelled `needs-mirror`: browsers cannot read these sources as they are."
-                        " A maintainer adds `data/<id>.parquet` with `mirror_sql` (`scripts/refresh_mirrors.py`)"
+                        " The review adds `data/<id>.parquet` with `mirror_sql` (`scripts/refresh_mirrors.py`)"
                         " before the merge; nothing to do for the author. Until then the CI does not fail for this.\n\n"
                         + "".join(f"- `{sid}`: {e.split(': needs mirror: ', 1)[1]}\n"
                                   for sid in sources for e in pending if PENDING_MIRROR.match(e)[1] == sid) + "\n")
     n_sources = len(load_sources())
     n_artifacts = len(artifact_dirs())
     print(f"{n_sources} sources, {n_artifacts} artifacts: {len(errors)} error(s)"
-          + (f", {len(sources)} source(s) waiting for a mirror by the maintainer" if sources else ""))
+          + (f", {len(sources)} source(s) waiting for a mirror" if sources else ""))
     return 1 if errors else 0
 
 

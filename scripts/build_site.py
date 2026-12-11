@@ -801,14 +801,14 @@ def community_note() -> str:
     if not turnstile_site_key():
         return ""
     return ('<p class="count community-note" data-oda-community-note hidden>The community ranks and flags: readers vote for '
-            'the dashboards they find useful and report problems. Every publication is still reviewed by a person.</p>')
+            'the dashboards they find useful and report problems. Every publication still goes through the review of the gallery.</p>')
 
 
 def community_vision() -> str:
     if not turnstile_site_key():
         return ""
     return ("<p>The community ranks and flags: readers <strong>vote</strong> for the dashboards they find useful and "
-            "<strong>report</strong> the ones that look wrong. Publication itself is still <strong>reviewed by a person</strong>.</p>")
+            "<strong>report</strong> the ones that look wrong. Publication itself still goes through <strong>the review of the gallery</strong>.</p>")
 
 
 def hidden_banner(lang: str) -> str:
@@ -853,7 +853,7 @@ def claude_steps() -> str:
 <li><h3>Add the connector</h3><p>In Claude: Customize, Connectors, Add custom connector. No account or key.</p>
 {copy_box()}</li>
 <li><h3>Ask with the connector</h3><p>&ldquo;{E(GUIDE_PROMPTS[0][0])}&rdquo; Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
-<li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed by a person before it is published here.</p></li>
+<li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed (usually within a day) before it is published here.</p></li>
 </ol>
 <p class="guide"><a href="/use-in-claude/">Step-by-step guide <span aria-hidden="true">&rarr;</span></a></p>"""
 
@@ -957,7 +957,7 @@ FLOW_STEPS = [
     ("Propose via the connector", "It checks the page and opens a pull request labelled <code>artifact</code>.",
      '<circle cx="6" cy="6" r="2.25"/><circle cx="6" cy="18" r="2.25"/><circle cx="18" cy="18" r="2.25"/>'
      '<path d="M6 8.25v7.5M18 15.75V9a3 3 0 0 0-3-3h-4.5"/><path d="M12.5 3.75 10.25 6l2.25 2.25"/>'),
-    ("Reviewed by a person", "A maintainer checks its data, licence and text, then merges it.",
+    ("Reviewed", "An automated review checks it, usually within a day, then merges it or answers.",
      '<circle cx="9" cy="8" r="3.5"/><path d="M2.75 20a6.25 6.25 0 0 1 12.5 0"/><path d="m15.5 11 2 2 4-4"/>'),
     ("Published for everyone", "The site is rebuilt: the dashboard is online for all.",
      '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18z"/>'),
@@ -978,7 +978,7 @@ def vision(csp: str) -> str:
 <p>We want anyone to take open data and run their own analyses on it with <strong>their own assistant</strong>, Claude or ChatGPT,
 not with a tool picked for them. And when an analysis is worth keeping, it should not stay in one conversation: it should become <strong>a dashboard
 everyone can open</strong>, here.</p>
-<p>Governance is that of <strong>open source</strong>: each proposal is a pull request, <strong>reviewed by a person</strong> before it is published.
+<p>Governance is that of <strong>open source</strong>: each proposal is a pull request, <strong>reviewed</strong> before it is published.
 But you <strong>never have to open a repository</strong>: everything goes through the connector, from your Claude.</p>
 {community_vision()}
 <h2>From your Claude to everyone</h2>
@@ -989,8 +989,9 @@ name the connector (&ldquo;With Open Data Analytics, &hellip;&rdquo;): Claude se
 dataset, computes on it and draws a live dashboard in the conversation.</li>
 <li><strong>Propose.</strong> Ask Claude to publish it. The connector checks the dashboard against the rules of the
 gallery and opens a pull request labelled <code>artifact</code>; Claude gives you its link. No GitHub account needed.</li>
-<li><strong>Reviewed.</strong> The checks of the gallery render the dashboard; a person reviews its data, licence and
-text, then merges it or asks for changes.</li>
+<li><strong>Reviewed.</strong> An automated review checks the dashboard, usually within a day: security, rendering,
+relevance and figures, data size. It merges a good proposal, or answers on the pull request with what to change. The
+maintainer can still intervene.</li>
 <li><strong>Published.</strong> Once merged, the site is rebuilt and the dashboard is online for everyone, ready to be
 opened, downloaded or reused from Claude.</li>
 </ol>
@@ -1029,8 +1030,9 @@ see <a href="/sources/">Sources</a>.</p>
 <p>Add the connector <code>{MCP_URL}</code> in Claude. Ask a question on open data, naming the connector: Claude
 searches this catalog or the web for a dataset, queries it with DuckDB and draws a live dashboard in the conversation. When you ask it to
 propose the dashboard to the gallery, it opens a pull request on <a href="{REPO_URL}/pulls">GitHub</a>, labelled
-<code>artifact</code>. The checks of the gallery render it (no error, light and dark), a person reviews it, and once
-merged it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
+<code>artifact</code>. An automated review checks it, usually within a day (security, rendering, relevance and figures,
+data size): it merges a good proposal, or answers on the pull request with what to change; the maintainer can still
+intervene. Once merged, it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
 <p class="cta"><a class="btn" href="/use-in-claude/">Analyze open data from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
 </div>"""
     return layout("How it works: Open Data Analytics", body, csp=csp, path="/how-it-works/", pagefind_body=True,
@@ -1198,11 +1200,11 @@ when you propose the dashboard.</p>
 <li>the connector checks the page against the rules of the gallery, and tells Claude what to fix if needed;</li>
 <li>it opens a pull request on GitHub, labelled <code>artifact</code>, and Claude gives you its link;</li>
 <li>the checks of the gallery (<code>ci</code>) render the dashboard in a browser, light and dark;</li>
-<li>a maintainer reviews the figures, the licences and the text, then merges it or asks for changes;</li>
+<li>an automated review checks it, usually within a day: security, rendering, relevance and figures, data size. It merges a good proposal, or answers on the pull request with what to change; the maintainer can still intervene;</li>
 <li>once merged, the site is rebuilt and the dashboard is online for everyone.</li>
 </ol>
 <p><strong>No GitHub account needed:</strong> the pull request is opened by the connector, with the gallery's own
-access, not yours. Nothing is published before a person merges it.</p>
+access, not yours. Nothing is published before it is merged.</p>
 <p><strong>What is public:</strong> the pull request, from the moment it is opened: the title, the description, the
 HTML of the dashboard and its sources. Not your conversation, not your name. See the
 <a href="{ARTIFACT_PULLS}">pull requests labelled artifact</a>. You can also <a href="{CONTRIBUTING_URL}">add a dashboard by hand</a>.</p>
@@ -1468,7 +1470,7 @@ def llms_txt(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
 > ({UNYTICS_URL}).
 
 The dashboards are computed in the reader's browser from the open data files (or small Parquet mirrors of them). Each
-proposal is a pull request on {REPO_URL}, reviewed by a person before it is published.
+proposal is a pull request on {REPO_URL}, checked by an automated review (usually within a day) before it is merged and published.
 
 ## Connector (MCP)
 

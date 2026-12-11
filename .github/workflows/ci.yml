@@ -13,9 +13,9 @@
 # save_artifact, or a maintainer adding a mirror; scripts/ci_scope.py): the validation, the tests of the gallery, the
 # build, the render of the artifacts changed (or reading a source changed) only, and the check of the built site.
 #
-# needs-mirror: a pull request with this label adds a source that browsers cannot read as it is; only a maintainer can
-# add its mirror (data/<id>.parquet). Its "needs mirror" errors, and these only, do not fail the run: the summary of
-# the job and the comment of preview say that it waits for the maintainer; its dashboards are rendered from the
+# needs-mirror: a pull request with this label adds a source that browsers cannot read as it is; the review (or the
+# maintainer) adds its mirror (data/<id>.parquet). Its "needs mirror" errors, and these only, do not fail the run: the summary of
+# the job and the comment of preview say that it waits for the mirror; its dashboards are rendered from the
 # original all the same, a failure reported without failing. Without the label, and on main (and deploy.yml), the
 # error stays. Nothing here deploys: see deploy.yml (which renders every artifact) and deploy-mcp.yml.
 name: ci
@@ -147,11 +147,11 @@ jobs:
         env:
           PENDING: ${{ steps.scope.outputs.pending }}
         run: |
-          echo "### Rendered from the original, waiting for the mirror by the maintainer" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Rendered from the original, waiting for the mirror" >> "$GITHUB_STEP_SUMMARY"
           node scripts/render.mjs --only "$PENDING" --no-fail --retries 0 | tee render-pending.log
           failed=$(sed -n 's/^FAIL \([^ ]*\) .*/\1/p' render-pending.log | paste -sd, -)
           echo "failed=$failed" >> "$GITHUB_OUTPUT"
-          [ -z "$failed" ] || echo "::warning::Not rendered from the original (waiting for the mirror by the maintainer): $failed"
+          [ -z "$failed" ] || echo "::warning::Not rendered from the original (waiting for the mirror): $failed"
       - name: render.mjs fails on broken artifacts, and the sandbox holds (fixtures)
         if: steps.scope.outputs.scope == 'full'
         run: node --test tests/render.test.mjs
@@ -246,7 +246,7 @@ jobs:
               echo "**\`$id\`**, future page: https://opendata.unytics.io/artifacts/$id/"
               if [[ ",$PENDING," == *",$id,"* ]]; then
                 echo
-                echo "> **Waiting for the mirror by the maintainer** (en attente du miroir par le mainteneur): this dashboard reads a source that browsers cannot read as it is (label \`needs-mirror\`). A maintainer adds its mirror (\`data/<id>.parquet\`) before the merge; nothing to do for the author, and the CI does not fail for this."
+                echo "> **Waiting for the mirror** (en attente du miroir): this dashboard reads a source that browsers cannot read as it is (label \`needs-mirror\`). The review adds its mirror (\`data/<id>.parquet\`) before the merge; nothing to do for the author, and the CI does not fail for this."
                 if [[ ",$PENDING_FAILED," == *",$id,"* ]]; then
                   echo ">"
                   echo "> Rendered from the original: it could not be read by the browser, so no thumbnail until the mirror is added (details in the summary of [the run]($RUN_URL))."

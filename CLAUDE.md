@@ -54,4 +54,4 @@ Rules:
   Its helpers (`scripts/pr_facts.py`, `query.py`, `wait.py` in that folder) are tested by `tests/test_review_skill.py`.
 - `ci.yml` checks a pull request that changes only `artifacts/<id>/`, `sources/<id>.yaml` or `data/<id>.parquet` on
   the dashboards it touches only (`scripts/ci_scope.py`); any other change runs the full suite, as main does. Label
-  `needs-mirror`: `validate.py --pending-mirror` reports "needs mirror" as waiting for the maintainer, not as an error.
+  `needs-mirror`: `validate.py --pending-mirror` reports "needs mirror" as waiting for the mirror, not as an error.
