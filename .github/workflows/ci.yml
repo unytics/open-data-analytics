@@ -75,3 +75,82 @@ jobs:
           name: site-screenshots
           path: site-screenshots/
           if-no-files-found: ignore
+
+  # The thumbnails of the dashboards a pull request adds or changes, in one comment of the pull request (updated at
+  # every run, found by its hidden marker). The API of GitHub cannot attach an image to a comment: the captures are
+  # pushed to the orphan branch previews (pr-<n>/<id>.png, one commit per run; previews-cleanup.yml empties pr-<n>/ when
+  # the pull request is closed) and shown from raw.githubusercontent.com at the address of that commit. Nothing is
+  # pushed to the branch of the pull request nor to main. A pull request from a fork gets no write token: only a link to
+  # the artifact "thumbnails" of the run, in the summary of the job.
+  preview:
+    needs: ci
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: thumbnails
+          path: thumbs
+      - name: Push the thumbnails to the branch previews and comment the pull request
+        run: |
+          ids=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | select(.status != "removed") | .filename' \
+                | sed -n 's#^artifacts/\([^/]*\)/.*#\1#p' | sort -u)
+          if [ -z "$ids" ]; then echo "No dashboard in this pull request"; exit 0; fi
+          if [ "$SAME_REPO" != "true" ]; then
+            echo "Thumbnails of this pull request (from a fork): artifact \`thumbnails\` of [the run]($RUN_URL)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git init -q previews && cd previews
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          if git fetch -q --depth 1 origin previews; then git checkout -q -b previews FETCH_HEAD; else git checkout -q --orphan previews; fi
+          rm -rf "pr-$PR" && mkdir -p "pr-$PR"
+          for id in $ids; do
+            [ -f "../thumbs/$id/thumbnail.png" ] && cp "../thumbs/$id/thumbnail.png" "pr-$PR/$id.png"
+          done
+          git add -A
+          git diff --cached --quiet || git commit -q -m "Previews of pull request #$PR (run $GITHUB_RUN_ID)"
+          pushed=
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:previews && { pushed=1; break; }
+            git fetch -q origin previews && git rebase -q FETCH_HEAD
+          done
+          [ -n "$pushed" ] || { echo "::error::Could not push to the branch previews"; exit 1; }
+          sha=$(git rev-parse HEAD)
+          marker='<!-- oda-thumbnails -->'
+          {
+            echo "$marker"
+            echo "### Thumbnails"
+            for id in $ids; do
+              echo
+              echo "**\`$id\`**, future page: https://opendata.unytics.io/artifacts/$id/"
+              if [ -f "pr-$PR/$id.png" ]; then
+                echo
+                echo "<img src=\"https://raw.githubusercontent.com/$REPO/$sha/pr-$PR/$id.png\" width=\"600\" alt=\"Thumbnail of $id\">"
+              else
+                echo
+                echo "_No thumbnail: the render failed, see the run._"
+              fi
+            done
+            echo
+            echo "Captured by [this run]($RUN_URL) (artifact \`thumbnails\`), commit ${HEAD_SHA::7}. The deployment captures them again from the live data."
+          } > ../body.md
+          id=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@../body.md --jq .html_url
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@../body.md --jq .html_url
+          fi

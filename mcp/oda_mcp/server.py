@@ -40,7 +40,8 @@ from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
 from .limits import ALL, Limiter, RateLimited, client_address
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
-from .texts import CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference
+from .texts import (CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference,
+                    search_sources_description)
 
 log = logging.getLogger("oda_mcp")
 MAX_HTML = 200_000
@@ -85,15 +86,11 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     mcp._mcp_server.description = DESCRIPTION
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
-    @mcp.tool(title="Search the catalog of open data", annotations=read_only)
+    @mcp.tool(title="Search the catalog of open data", annotations=read_only, description=search_sources_description(repo, site))
     def search_sources(
         text: Annotated[str, Field(description="Words of the topic, place or publisher: 'CO2 emissions', 'électricité', 'earthquakes'. Empty: list the catalog")] = "",
     ) -> ToolResult:
-        """Call first for any question on data. Searches the curated catalog of open datasets and returns up to 10
-        sources, best match first, each with: its table name (for query and for dashboards), columns with types and
-        units, licence, licence URL, attribution, publisher, original URL, update frequency and the gallery dashboards
-        that already use it. If nothing fits, find an open dataset on the web and read it with query by its https
-        URL."""
+        # The description (when to call it, the topics of the catalog) is search_sources_description of texts.py
         try:
             limit("search_sources", settings.search_per_minute, 60)
         except RateLimited as error:
@@ -108,8 +105,9 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     def query(
         sql: Annotated[str, Field(description="One read-only DuckDB statement (SELECT, WITH, FROM, DESCRIBE, SUMMARIZE, PIVOT, VALUES, SHOW). Catalog tables by table name (owid_co2); a public file by its https URL: read_csv_auto('https://...'), read_parquet('https://...'), read_json_auto('https://...')")],
     ) -> ToolResult:
-        """Runs one read-only DuckDB statement on the server, on catalog tables (names from search_sources) and on
-        public https files (200 MB at most, downloaded by the server). Returns the column names and at
+        """Runs one read-only DuckDB statement on the server, on the full files of the catalog tables (names from
+        search_sources; live feeds are read again every few minutes) and on public https files (200 MB at most,
+        downloaded by the server): for figures computed from the raw data, not copied from a web page. Returns the column names and at
         most 500 rows (flagged when truncated), 30 s at most. Start with DESCRIBE or a few rows, then aggregate. Use
         it to analyse and to check figures; a dashboard does not embed these rows, it queries the data itself."""
         try:
@@ -125,8 +123,9 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
 
     @mcp.tool(title="How to write a dashboard of the gallery", annotations=read_only)
     def bi_components_reference() -> str:
-        """Call once before writing a dashboard. Returns the reference to write it as a Claude artifact with
-        BI Components: tags and attributes, the rules of a gallery page (the same HTML runs in Claude and in the
+        """Call once before writing a dashboard. Returns the reference to write it as a plain HTML page artifact with
+        BI Components (not one of Claude's built-in data or dashboard artifact types, which cannot run BI Components
+        nor be proposed to the gallery): tags and attributes, the rules of a gallery page (the same HTML runs in Claude and in the
         gallery), a page to start from, the capability the artifact declares, and the catalog tables with their
         columns."""
         return reference(repo, engine.capabilities())

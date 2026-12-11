@@ -1,0 +1,40 @@
+# Empties pr-<n>/ of the branch previews (the thumbnails that ci.yml shows in the comment of a pull request) when the
+# pull request is closed, merged or not. Pull requests of this repository only (a fork gets no previews).
+name: previews-cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Remove pr-<n>/ from the branch previews
+        run: |
+          git init -q previews && cd previews
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          git fetch -q --depth 1 origin previews || { echo "No branch previews"; exit 0; }
+          git checkout -q -b previews FETCH_HEAD
+          [ -d "pr-$PR" ] || { echo "No previews for #$PR"; exit 0; }
+          git rm -q -r "pr-$PR"
+          git commit -q -m "Remove the previews of pull request #$PR (closed)"
+          pushed=
+          for i in 1 2 3 4 5; do
+            git push -q origin HEAD:previews && { pushed=1; break; }
+            git fetch -q origin previews && git rebase -q FETCH_HEAD
+          done
+          [ -n "$pushed" ] || { echo "::error::Could not push to the branch previews"; exit 1; }

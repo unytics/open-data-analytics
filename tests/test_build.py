@@ -175,8 +175,11 @@ def test_the_guide_to_the_connector(tmp_path, monkeypatch):
         assert f'href="{url}"' in out, url
     for tool in ("search_sources", "query", "bi_components_reference", "run_queries", "save_artifact"):
         assert f"<code>{tool}</code>" in out, tool
-    for _, sid in build_site.GUIDE_QUESTIONS:
+    assert build_site.html.escape(build_site.NAME_IT) in out and len(build_site.GUIDE_PROMPTS) == 4
+    for prompt, sid, tools in build_site.GUIDE_PROMPTS:
         assert sid in SOURCES and f'href="/sources/{sid}/"' in out
+        assert "Open Data Analytics" in prompt and build_site.html.escape(prompt) in out  # the prompt names the connector
+        assert set(tools) <= {"search_sources", "query", "bi_components_reference", "save_artifact"}
     for anchor in ("add", "ask", "promote", "chatgpt", "faq"):
         assert f'<h2 id="{anchor}">' in out and f'href="#{anchor}"' in out
     # The captures of Claude and GitHub: only those a maintainer committed, never an empty frame
@@ -338,7 +341,8 @@ def test_structured_data_of_the_pages(tmp_path):
         assert ds["url"] == build_site.SITE_URL + path and ds["@id"] == ds["url"] + "#dataset"
         assert ds["license"] == s["licence_url"] and ds["license"].startswith("https://")
         assert ds["creator"] == {"@type": "Organization", "name": s["publisher"]} and ds["isAccessibleForFree"] is True
-        assert ds["isBasedOn"] == s["homepage"]
+        # isBasedOn: the file of the publisher, not its page
+        assert ds["isBasedOn"] == s["original_url"] == ds["distribution"][0]["contentUrl"]
         # sameAs: the page of the dataset at its publisher, an absolute https address
         assert ds["sameAs"] == s["homepage"] and ds["sameAs"].startswith("https://") and ds["sameAs"] != ds["url"]
         files = ds["distribution"]
@@ -362,7 +366,10 @@ def test_structured_data_of_the_pages(tmp_path):
         work, = nodes(pages[path], "CreativeWork")
         assert work["name"] == meta["title"] and work["description"] == meta["description"]
         assert work["url"] == build_site.SITE_URL + path and work["inLanguage"] == meta["lang"]
-        assert work["image"] == f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png" and (site / path[1:] / "thumbnail.png").exists()
+        # Always the thumbnail: the build copies the committed one, if any; render.mjs captures it into the site
+        # after the build (CI and deploy), also for a new artifact that has none yet (test_an_artifact_without_thumbnail)
+        assert work["image"] == work["thumbnailUrl"] == f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png"
+        assert (site / path[1:] / "thumbnail.png").exists() == (build_site.ARTIFACTS_DIR / aid / "thumbnail.png").exists()
         assert work["dateCreated"] == str(meta["created"])
         if "dateModified" in work:
             assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", work["dateModified"])
@@ -374,6 +381,26 @@ def test_structured_data_of_the_pages(tmp_path):
         crumbs, = nodes(pages[path], "BreadcrumbList")
         assert [i["item"] for i in crumbs["itemListElement"]] == [build_site.SITE_URL + "/", build_site.SITE_URL + path]
         assert crumbs["itemListElement"][0]["name"] == build_site.labels(meta["lang"])["gallery"]
+
+
+def test_an_artifact_without_thumbnail(tmp_path):
+    """A pull request of save_artifact has no thumbnail.png: the build links it all the same (card, og:image, JSON-LD),
+    since render.mjs captures it into the site right after the build, in the CI as in the deploy."""
+    import shutil
+    src = tmp_path / "artifacts"
+    shutil.copytree(build_site.ARTIFACTS_DIR, src)
+    aid, other = sorted(ARTIFACTS)[:2]
+    (src / aid / "thumbnail.png").unlink()
+    site = tmp_path / "site"
+    build_site.build(site, src)
+    thumb = f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png"
+    out = (site / "artifacts" / aid / "index.html").read_text()
+    work, = nodes(out, "CreativeWork")
+    assert work["image"] == work["thumbnailUrl"] == thumb and social(out)["og:image"] == thumb
+    assert f'<img src="/artifacts/{aid}/thumbnail.png"' in (site / "index.html").read_text()
+    assert not (site / "artifacts" / aid / "thumbnail.png").exists() and (site / "artifacts" / other / "thumbnail.png").exists()
+    # The capture that fills the gap: render.mjs writes the thumbnail of each artifact into the built site
+    assert "writeFile(join(dir, 'thumbnail.png'), r.thumb)" in (build_site.ROOT / "scripts" / "render.mjs").read_text()
 
 
 def test_json_ld_cannot_close_its_script():

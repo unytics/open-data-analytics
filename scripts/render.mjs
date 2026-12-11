@@ -22,12 +22,13 @@
 // _site/artifacts/<id>/index.html, in place of the text version of the build. An artifact that fails keeps its text
 // version, without figures.
 // The failures are also written as Markdown to $GITHUB_STEP_SUMMARY, when it is set (GitHub Actions).
-// --no-fail (deploy): report the failures but exit 0 and keep the previous thumbnail of a failing artifact, so
-// that an outage of one upstream source does not block the publication of the gallery.
+// --no-fail (deploy): report the failures but exit 0 and keep the previous thumbnail of a failing artifact (the image
+// of the site, og-image.png, for one that has none yet), so that an outage of one upstream source does not block the
+// publication of the gallery.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { readFile, writeFile, readdir, stat, mkdir, appendFile, access } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, appendFile, access, copyFile } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkThemeSwitch, dashboardFrame, seeTheme, themeProblems } from './theme_check.mjs';
@@ -231,7 +232,7 @@ async function summary(results) {
     for (const p of r.problems) lines.push(`- ${p.replace(/[<>]/g, (c) => (c === '<' ? '&lt;' : '&gt;'))}`);
     lines.push('', '</details>', '');
   }
-  if (failed.length && NO_FAIL) lines.push('_--no-fail: the committed thumbnails of these artifacts were kept._', '');
+  if (failed.length && NO_FAIL) lines.push('_--no-fail: the committed thumbnails of these artifacts were kept (the image of the site for one that has none)._', '');
   await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
 }
 
@@ -271,6 +272,14 @@ for (const id of artifacts) {
   if (r.problems.length) {
     console.log(`FAIL ${id} (${r.ms} ms, ${r.components} components)`);
     for (const p of r.problems) console.log(`  - ${p}`);
+    // --no-fail (deploy): keep the committed thumbnail the build copied; an artifact that has none yet (just merged
+    // from a pull request of save_artifact) gets the image of the site, so its card, og:image and JSON-LD never
+    // point to a missing file. The next deployment captures the real one.
+    const thumb = join(SITE, 'artifacts', id, 'thumbnail.png');
+    if (NO_FAIL && !await access(thumb).then(() => true, () => false)) {
+      await copyFile(join(SITE, 'og-image.png'), thumb);
+      console.log(`  no thumbnail yet: ${id} gets the image of the site`);
+    }
     continue;
   }
   if (r.thumb.length > MAX_THUMB) console.log(`  warning: thumbnail of ${id} is ${Math.round(r.thumb.length / 1000)} KB`);

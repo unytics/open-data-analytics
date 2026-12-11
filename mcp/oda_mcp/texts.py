@@ -9,7 +9,7 @@ from .repo import BI_COMPONENTS_SCRIPT, BI_COMPONENTS_VERSION, Repository, table
 # The identity of the server (serverInfo of initialize). CONNECTOR is also the name to give the connector in Claude.
 SERVER_NAME = "open-data-analytics"
 CONNECTOR = "Open Data Analytics"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 DESCRIPTION = ("Search a curated catalog of open data, analyse it with DuckDB, build live dashboards with BI Components "
                "and propose them to the public gallery of opendata.unytics.io.")
 
@@ -23,14 +23,42 @@ def icons(site_url: str) -> list[dict]:
     ]
 
 
+def catalog_topics(repo: Repository) -> list[str]:
+    """The tags of the sources of the catalog, in order, once each: what the catalog covers today."""
+    return list(dict.fromkeys(str(tag) for source in repo.sources.values() for tag in source.get("tags") or []))
+
+
+def live_sources(repo: Repository) -> list[str]:
+    """The titles of the sources updated every hour or more often (their files are read again when asked)."""
+    frequent = ("minute", "hour", "real time")
+    return [str(s.get("title", sid)).split(" (")[0] for sid, s in repo.sources.items()
+            if any(word in str(s.get("update_frequency", "")).lower() for word in frequent)]
+
+
+def search_sources_description(repo: Repository, site_url: str) -> str:
+    """When to call search_sources: the connector computes on raw open data; a published figure may need only the web."""
+    live = "; ".join(live_sources(repo))
+    return (f"Searches the curated catalog of open data of {CONNECTOR} ({len(repo.sources)} datasets; topics: "
+            f"{', '.join(catalog_topics(repo))}) and returns up to 10 sources, best match first, each with: its table "
+            "name (for query and for dashboards), columns with types and units, licence, licence URL, attribution, "
+            "publisher, original URL, update frequency and the gallery dashboards that already use it.\n"
+            f"Call it first when the person names this connector, or asks for public statistics on these topics computed "
+            "from the raw data (an aggregate, a ranking, a comparison or a join that is not published as such), the "
+            f"latest values of a live feed ({live}), a live dashboard, or a proposal to the gallery of {site_url}. A "
+            "figure already published and easy to find may need only a web search. If nothing in the catalog fits, "
+            "find an open dataset on the web and read it with query by its https URL.")
+
+
 def instructions(site_url: str, repository: str) -> str:
     return f"""Open Data Analytics: a curated catalog of open datasets, DuckDB on the server to analyse them (and any public https file), and a public gallery of live dashboards at {site_url}, written with BI Components. Anyone can propose a dashboard to the gallery from this conversation.
+
+When to use it: when the person names this connector, or wants figures computed on the raw data of open datasets (aggregates, filters, rankings, joins nobody has published), the latest values of a live feed, a live dashboard that recomputes through this connector, or a proposal to the gallery. A figure already published and easy to find may need only a web search.
 
 Workflow:
 1. Find data. Call search_sources with the words of the question (topic, place, publisher). Each source comes with its table name (owid_co2), columns with units, licence, attribution and the gallery dashboards that already use it. If nothing fits, search the web for an open dataset from its publisher: a public https file (CSV, Parquet, JSON), no login, an open licence (Licence Ouverte, CC BY, CC0, ODbL, public domain). Prefer light files (a few MB) that browsers may read (CORS): the gallery can read them as they are.
 2. Explore and query. Call query: one read-only DuckDB statement on catalog tables (by table name) or on a URL, read_csv_auto('https://...'), read_parquet(...), read_json_auto(...). Start with DESCRIBE or a few rows, check units and coverage, then aggregate: at most 500 rows come back, 30 s per query. Quote only figures you read, with the source and its licence.
 3. Answer in the conversation first, with your own text, tables or charts: this server draws nothing in the conversation.
-4. Build a dashboard when it helps or the person asks. Call bi_components_reference once per conversation, then write a Claude artifact exactly as it says: the BI Components script line, components that read catalog tables by name or a <source-view>, no source tag. The artifact computes its figures by calling run_queries through this connector; it declares that capability with the connector's name as the person named it in Claude ("{CONNECTOR}" if they followed the setup guide; ask if unsure). Never call run_queries yourself. Show the artifact and check it with the person. A dashboard on a source outside the catalog cannot run in Claude before it is published: say so.
+4. Build a dashboard when it helps or the person asks: a plain HTML page artifact written with BI Components. Do not use Claude's built-in data or dashboard artifact types: they cannot run BI Components nor be proposed to the gallery. Call bi_components_reference once per conversation, then write the HTML artifact exactly as it says: the BI Components script line, components that read catalog tables by name or a <source-view>, no source tag. The artifact computes its figures by calling run_queries through this connector; it declares that capability with the connector's name as the person named it in Claude ("{CONNECTOR}" if they followed the setup guide; ask if unsure). Never call run_queries yourself. Show the artifact and check it with the person. A dashboard on a source outside the catalog cannot run in Claude before it is published: say so.
 5. Propose it to the gallery, only when the person asks or agrees. Before calling save_artifact, tell them it will be public. save_artifact checks the page against the rules of the gallery (it answers what to fix if refused: fix and call again), then opens a pull request on github.com/{repository} with the label `artifact` (plus `needs-mirror` when a new source cannot be read by browsers as it is). The CI of the repository checks the rules and renders the page in a browser; a maintainer reviews it; nothing is published or merged automatically. After the merge the page goes live at {site_url}/artifacts/<id>/. Give the person the pull request link and that future address; publication waits for the human review, with no set delay.
 
 Rules:
