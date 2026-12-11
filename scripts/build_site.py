@@ -300,9 +300,31 @@ HOME_CSS = """
 .prose p{margin:0 0 12px}
 .cta{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 0}
 .cta .btn{min-height:44px;font-size:16px;padding:0 18px}
-.cycle{display:block;width:100%;max-width:560px;height:auto;margin:8px 0 20px;color:var(--accent)}
-.cycle text{fill:var(--ink);font:650 22px Inter,system-ui,sans-serif}
-.cycle text.sub{fill:var(--muted);font-weight:400;font-size:18px}
+.flow{--flow-gold:#b45309;--flow-gold-bg:#fef3c7;max-width:min(100%,1000px)!important;margin:20px 0 32px}
+:root[data-theme="dark"] .flow{--flow-gold:#fbbf24;--flow-gold-bg:rgba(245,158,11,.14)}
+.flow-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px;margin:0;padding:0!important;list-style:none}
+.flow-steps li{position:relative;display:flex;flex-direction:column;gap:6px;margin:0;padding:16px 16px 18px;border:1px solid var(--rule);border-radius:14px;background:var(--bg);box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.flow-steps li:not(:last-child)::after{content:"";position:absolute;top:38px;right:-27px;width:22px;height:1.5px;background:color-mix(in srgb,var(--accent) 55%,transparent)}
+.flow-steps li:not(:last-child)::before{content:"";position:absolute;top:34.5px;right:-26px;width:7px;height:7px;border:solid color-mix(in srgb,var(--accent) 55%,transparent);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.flow-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.flow .ic{flex:none;box-sizing:content-box;padding:9px;border-radius:10px;background:var(--tint);color:var(--accent)}
+.flow-n{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:999px;border:1px solid var(--rule);color:var(--muted);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.flow-t{font-weight:650;font-size:16px;line-height:1.3;letter-spacing:-.01em;color:var(--ink)}
+.flow-d{font-size:14px;line-height:1.45;color:var(--muted)}
+.flow-steps li:last-child{border-color:color-mix(in srgb,var(--flow-gold) 35%,var(--rule))}
+.flow-steps li:last-child .ic{background:var(--flow-gold-bg);color:var(--flow-gold)}
+.flow-loop{position:relative;display:flex;justify-content:center;align-items:flex-start;gap:8px;margin:0 12.5% !important;padding-top:30px;font-size:14px;color:var(--muted)}
+.flow-loop::before{content:"";position:absolute;top:0;left:0;right:0;height:20px;border:1.5px dashed color-mix(in srgb,var(--flow-gold) 60%,transparent);border-top:0;border-radius:0 0 14px 14px}
+.flow-loop::after{content:"";position:absolute;top:-1px;left:-4.5px;width:7px;height:7px;border:solid color-mix(in srgb,var(--flow-gold) 75%,transparent);border-width:1.5px 0 0 1.5px;transform:rotate(45deg)}
+.flow-loop .ic{padding:0;background:none;color:var(--flow-gold);width:18px;height:18px;margin-top:1px}
+@media(max-width:860px){.flow-steps{grid-template-columns:minmax(0,1fr);gap:22px}
+.flow-steps li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;row-gap:2px;padding:14px 16px}
+.flow-head{grid-row:1/3;position:relative;align-self:start;margin:0}
+.flow-n{position:absolute;top:-7px;left:-7px;min-width:20px;height:20px;padding:0 5px;font-size:12px;background:var(--bg)}
+.flow-steps li:not(:last-child)::after{top:auto;bottom:-20px;right:auto;left:35px;width:1.5px;height:18px}
+.flow-steps li:not(:last-child)::before{top:auto;bottom:-19px;right:auto;left:32.5px;transform:rotate(135deg)}
+.flow-loop{margin:14px 0 0 !important;padding:10px 14px;justify-content:flex-start;border:1.5px dashed color-mix(in srgb,var(--flow-gold) 50%,transparent);border-radius:12px}
+.flow-loop::before,.flow-loop::after{content:none}}
 .prose ol{padding-left:1.3em}
 .prose li{margin:0 0 10px}
 /* The hero of the home page, after the image for social networks: on a pale tint, the logo, the promise, the calls to
@@ -635,21 +657,32 @@ are mirrored as small Parquet files in <a href="{REPO_URL}/tree/main/data">data/
                   description=f"The {len(sources)} open datasets of the dashboards, each with its publisher, licence and attribution.")
 
 
-# The cycle of the Vision page: four outlined boxes in one hue (currentColor: the accent, light or dark), arrows between
-CYCLE = """<svg class="cycle" viewBox="0 0 460 300" role="img" aria-labelledby="cycle-title">
-<title id="cycle-title">Analyze in Claude, propose through the connector, reviewed by a person, published for everyone, then reused in Claude</title>
-<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="currentColor"/></marker></defs>
-<g fill="none" stroke="currentColor" stroke-width="2">
-<rect x="2" y="16" width="186" height="84" rx="12"/><rect x="272" y="16" width="186" height="84" rx="12"/>
-<rect x="272" y="200" width="186" height="84" rx="12"/><rect x="2" y="200" width="186" height="84" rx="12"/>
-<path d="M194 58H264" marker-end="url(#arrow)"/><path d="M365 106V192" marker-end="url(#arrow)"/>
-<path d="M266 242H196" marker-end="url(#arrow)"/><path d="M95 194V108" marker-end="url(#arrow)"/>
-</g>
-<text x="95" y="53" text-anchor="middle">1. Analyze</text><text class="sub" x="95" y="80" text-anchor="middle">in your Claude</text>
-<text x="365" y="53" text-anchor="middle">2. Propose</text><text class="sub" x="365" y="80" text-anchor="middle">via the connector</text>
-<text x="365" y="237" text-anchor="middle">3. Reviewed</text><text class="sub" x="365" y="264" text-anchor="middle">by a person</text>
-<text x="95" y="237" text-anchor="middle">4. Published</text><text class="sub" x="95" y="264" text-anchor="middle">for everyone</text>
-</svg>"""
+# The path of the Vision page, as an ordered list (text that can be selected and searched, not a picture): four
+# cards in a row joined by thin arrows, the last in the gold of the logo, and a dashed return to the first; one column
+# on a phone. Each line says only what the connector and the gallery really do (save_artifact, the review, the build).
+def _icon(paths: str) -> str:
+    return (f'<svg class="ic" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" '
+            f'stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{paths}</svg>')
+
+
+FLOW_STEPS = [
+    ("Analyze in your Claude", "Claude finds open data, queries it and draws a live dashboard.",
+     '<path d="M4 4.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-8.5L7 20v-3.5H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/>'
+     '<path d="M8.5 13v-2.5M12 13V8.5M15.5 13v-4"/>'),
+    ("Propose via the connector", "It checks the page and opens a pull request labelled <code>artifact</code>.",
+     '<circle cx="6" cy="6" r="2.25"/><circle cx="6" cy="18" r="2.25"/><circle cx="18" cy="18" r="2.25"/>'
+     '<path d="M6 8.25v7.5M18 15.75V9a3 3 0 0 0-3-3h-4.5"/><path d="M12.5 3.75 10.25 6l2.25 2.25"/>'),
+    ("Reviewed by a person", "A maintainer checks its data, licence and text, then merges it.",
+     '<circle cx="9" cy="8" r="3.5"/><path d="M2.75 20a6.25 6.25 0 0 1 12.5 0"/><path d="m15.5 11 2 2 4-4"/>'),
+    ("Published for everyone", "The site is rebuilt: the dashboard is online for all.",
+     '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18z"/>'),
+]
+LOOP_ICON = _icon('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/>')
+CYCLE = ('<div class="flow">\n<ol class="flow-steps">\n'
+         + "\n".join(f'<li><span class="flow-head">{_icon(icon)}<span class="flow-n" aria-hidden="true">{i}</span></span>'
+                     f'<span class="flow-t">{title}</span><span class="flow-d">{text}</span></li>'
+                     for i, (title, text, icon) in enumerate(FLOW_STEPS, 1))
+         + f'\n</ol>\n<p class="flow-loop">{LOOP_ICON}<span>Then anyone can open it, download it or reuse it from Claude.</span></p>\n</div>')
 
 
 def vision(csp: str) -> str:
