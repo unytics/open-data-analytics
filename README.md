@@ -277,9 +277,13 @@ is redeployed after each merge that changes them.
 | `run_queries(queries)` | The query contract of BI Components (`claude-mcp` connector): a dashboard drawn as a Claude artifact, with no source tag, calls it to compute its figures on the catalog. Checked with the Python package (`validate_spec`, `compile_sql`, views). |
 | `save_artifact(...)` | Takes the whole page Claude wrote, extracts its fragment (the content of `<body>`, the `<style>` and inline scripts of `<head>`; no script file), adds the `<source-table>` elements of the catalog, checks it with the rules of the gallery (`check_artifact` of `scripts/validate.py`, and `validate_dashboard`), creates the branch `artifact/<id>-<hash7>`, commits `dashboard.html`, `meta.yaml` and any new `sources/<id>.yaml`, and opens a pull request. It never merges. Answers the address of the pull request and the future address of the page. |
 
-The instructions of the server tell the model: the catalog first, then the internet for an open dataset; analyse
-with `query`; draw what it found in the conversation itself; propose a live dashboard as a Claude artifact written
-with BI Components; call `save_artifact` only when the person asks to publish.
+The server presents itself as **Open Data Analytics** (`serverInfo`: name `open-data-analytics`, title, version,
+description, `websiteUrl` https://opendata.unytics.io, and `icons`: `favicon.svg` and `apple-touch-icon.png` of the
+site). Its instructions (`mcp/oda_mcp/texts.py`) give the model the whole path: the catalog first, then the internet
+for an open dataset; analyse with `query`; answer in the conversation itself; build a live dashboard as a Claude
+artifact written with BI Components (`bi_components_reference`, then `run_queries` from the artifact); propose it with
+`save_artifact` only when the person asks or agrees, after saying it will be public, and give them the pull request
+and the future address of the page.
 
 New sources: `save_artifact` accepts them (`new_sources`, the YAML of `sources/<id>.yaml`). One that browsers cannot
 read as it is (no CORS header, `csv.gz`, or over 25 MB) is accepted but marked: label `needs-mirror`, `[needs
@@ -311,6 +315,13 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
 Settings → Connectors → Add custom connector: name **Open Data Analytics**, URL `https://opendata.unytics.io/mcp`
 (no authentication). Then ask a question on open data; for a live dashboard the artifact declares the capability
 the reference describes, with the connector's name. Other MCP clients use the same URL (streamable HTTP).
+
+Claude shows the name typed when the connector was added (rename it there to change it), not the one of the server.
+For the logo of a custom connector it does not read the server's `icons` today
+([anthropics/claude-ai-mcp#152](https://github.com/anthropics/claude-ai-mcp/issues/152)): it shows the favicon Google's
+favicon service has for the registrable domain of the URL
+([#838](https://github.com/anthropics/claude-ai-mcp/issues/838)), here unytics.io, not opendata.unytics.io. The
+server's `icons` serve the clients that read them.
 
 ### Run it locally
 

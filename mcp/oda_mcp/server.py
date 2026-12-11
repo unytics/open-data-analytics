@@ -26,7 +26,7 @@ from bi_components import validate_dashboard
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.tools.base import ToolResult
-from mcp.types import TextContent, ToolAnnotations
+from mcp.types import Icon, TextContent, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -40,7 +40,7 @@ from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
 from .limits import ALL, Limiter, RateLimited, client_address
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
-from .texts import CONNECTOR, describe_source, instructions, reference
+from .texts import CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference
 
 log = logging.getLogger("oda_mcp")
 MAX_HTML = 200_000
@@ -78,17 +78,22 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         if every_address:
             limiter.hit(kind, ALL, every_address, window_s)
 
-    mcp = FastMCP("open-data-analytics", version="1.0.0", instructions=instructions(site))
+    mcp = FastMCP(SERVER_NAME, version=SERVER_VERSION, instructions=instructions(site, settings.repository), website_url=site,
+                  icons=[Icon.model_validate(icon) for icon in icons(site)])
+    # serverInfo.title and .description: FastMCP has no argument for them, its low-level server (the MCP SDK) has
+    mcp._mcp_server.title = CONNECTOR
+    mcp._mcp_server.description = DESCRIPTION
     read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
     @mcp.tool(title="Search the catalog of open data", annotations=read_only)
     def search_sources(
-        text: Annotated[str, Field(description="Words of the topic: 'CO2 emissions', 'électricité', 'earthquakes', a publisher. Empty: the whole catalog")] = "",
+        text: Annotated[str, Field(description="Words of the topic, place or publisher: 'CO2 emissions', 'électricité', 'earthquakes'. Empty: list the catalog")] = "",
     ) -> ToolResult:
-        """Searches the catalog of the gallery: curated open datasets, each with its table name for query and for
-        dashboards, its columns (with units), licence, attribution, original URL and the dashboards that use it.
-        Call it first for any question on data. When nothing fits, look for an open dataset on the internet and read
-        it with query by its https URL."""
+        """Call first for any question on data. Searches the curated catalog of open datasets and returns up to 10
+        sources, best match first, each with: its table name (for query and for dashboards), columns with types and
+        units, licence, licence URL, attribution, publisher, original URL, update frequency and the gallery dashboards
+        that already use it. If nothing fits, find an open dataset on the web and read it with query by its https
+        URL."""
         try:
             limit("search_sources", settings.search_per_minute, 60)
         except RateLimited as error:
@@ -101,11 +106,12 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
 
     @mcp.tool(title="Query data with DuckDB", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     def query(
-        sql: Annotated[str, Field(description="One DuckDB query: SELECT/WITH/FROM/DESCRIBE/SUMMARIZE. Tables of the catalog by table name (owid_co2); a public file by its https URL: read_csv_auto('https://...'), read_parquet('https://...'), read_json_auto('https://...')")],
+        sql: Annotated[str, Field(description="One read-only DuckDB statement (SELECT, WITH, FROM, DESCRIBE, SUMMARIZE, PIVOT, VALUES, SHOW). Catalog tables by table name (owid_co2); a public file by its https URL: read_csv_auto('https://...'), read_parquet('https://...'), read_json_auto('https://...')")],
     ) -> ToolResult:
-        """Runs one read-only DuckDB query on the server and returns its columns and at most 500 rows. Reads the tables
-        of the catalog (search_sources) and public https files (200 MB at most, downloaded by the server). Start with
-        DESCRIBE or a few rows, then aggregate: the rows are for you to read, not to copy into a page."""
+        """Runs one read-only DuckDB statement on the server, on catalog tables (names from search_sources) and on
+        public https files (200 MB at most, downloaded by the server). Returns the column names and at
+        most 500 rows (flagged when truncated), 30 s at most. Start with DESCRIBE or a few rows, then aggregate. Use
+        it to analyse and to check figures; a dashboard does not embed these rows, it queries the data itself."""
         try:
             limit("query", settings.query_per_minute, 60, settings.query_per_minute * 30)
             if "://" in (sql or ""):
@@ -119,18 +125,19 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
 
     @mcp.tool(title="How to write a dashboard of the gallery", annotations=read_only)
     def bi_components_reference() -> str:
-        """Read this before writing a dashboard (a Claude artifact) with BI Components: the tags and attributes, the
-        rules of a page of the gallery (the same HTML in Claude and in the gallery), and the tables of the catalog
-        with their columns."""
+        """Call once before writing a dashboard. Returns the reference to write it as a Claude artifact with
+        BI Components: tags and attributes, the rules of a gallery page (the same HTML runs in Claude and in the
+        gallery), a page to start from, the capability the artifact declares, and the catalog tables with their
+        columns."""
         return reference(repo, engine.capabilities())
 
     @mcp.tool(title="Run the queries of a dashboard", annotations=read_only)
     def run_queries(
         queries: Annotated[dict[str, Any], Field(description="{ id: query }: the queries of the components of a dashboard")],
     ) -> ToolResult:
-        """Called by the dashboards themselves (a Claude artifact written with BI Components), not by the model: to
-        read data, call query. Answers each query of a batch: structuredContent { answers: { id: { rows, meta } |
-        { error } } }."""
+        """Not for the model: called by dashboards themselves (Claude artifacts written with BI Components) to compute
+        their figures on catalog tables. To read data, call query. Answers each query of a batch:
+        structuredContent { answers: { id: { rows, meta } | { error } } }."""
         try:
             limit("run_queries", settings.run_queries_per_minute, 60, settings.run_queries_per_minute * 20)
             answers = engine.run_queries(queries)
@@ -153,10 +160,13 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         artifact_id: Annotated[str | None, Field(description="The id of a dashboard of the gallery to update; or the id of a new one (lowercase, dashes). Default: from the title")] = None,
         tags: Annotated[list[str], Field(description="A few lowercase topics: energy, climate...")] = [],  # noqa: B006
     ) -> ToolResult:
-        """Call only when the person asks to publish the dashboard in the public gallery. Checks the page with the
-        rules of the gallery, adds the <source-table> elements the gallery needs, and opens a pull request on GitHub
-        (a maintainer reviews and merges it; nothing is published before). Updating a dashboard opens a new pull
-        request. Answers the address of the pull request and the future address of the page."""
+        """Proposes a dashboard to the public gallery. Call only when the person asks or agrees, after telling them it
+        will be public. Checks the page against the rules of the gallery (if refused, the answer says what to fix:
+        fix it and call again), adds the <source-table> elements the gallery needs, and opens a pull request on
+        GitHub labelled `artifact` (and `needs-mirror` when a new source cannot be read by browsers as it is). The CI
+        then checks and renders the page, a maintainer reviews it; nothing is merged or published automatically.
+        Updating a gallery dashboard (artifact_id) opens a new pull request. Returns the pull request URL and the
+        address the page will have once merged: give both to the person."""
         try:
             limit("save_artifact", settings.save_per_hour, 3600)
             limiter.hit("save_artifact", ALL, settings.save_per_day_all, 86_400)

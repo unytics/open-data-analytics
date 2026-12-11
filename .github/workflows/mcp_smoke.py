@@ -44,7 +44,8 @@ def main(url: str) -> int:
     print(f"health: {health}")
     info = post(url, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}}})
-    print(f"server: {info['serverInfo']['name']} {info['serverInfo'].get('version', '')}")
+    server = info["serverInfo"]
+    print(f"server: {server['name']} {server.get('version', '')} ({server.get('title', '')}, {len(server.get('icons') or [])} icon(s))")
     tools = {tool["name"] for tool in post(url, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})["tools"]}
     if not TOOLS <= tools:
         print(f"missing tools: {sorted(TOOLS - tools)}")
