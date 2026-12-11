@@ -181,3 +181,47 @@ def test_the_hero_shows_a_real_dashboard_without_layout_shift():
     for name in [f"hero-{t}{s}" for t in ("light", "dark") for s in (f"-{width}.webp", f"-{width // 2}.webp", ".jpg")]:
         size = (build_site.STATIC_DIR / name).stat().st_size
         assert 0 < size < 250_000, name
+
+
+def test_the_sitemap_lists_every_page_and_only_pages(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    import sitemap
+    from catalog import SITE_URL
+
+    site = tmp_path / "site"
+    build_site.build(site)
+    (site / "late" / "index.html").parent.mkdir()
+    (site / "late" / "index.html").write_text("<p>a page added later</p>")
+    (site / "hidden" / "index.html").parent.mkdir()
+    (site / "hidden" / "index.html").write_text('<meta name="robots" content="noindex">')
+    root = ET.fromstring(sitemap.sitemap_xml(site, artifacts=ARTIFACTS))
+    ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+    assert root.tag == ns + "urlset"
+    locs = []
+    for url in root:
+        assert url.tag == ns + "url" and [c.tag for c in url][0] == ns + "loc"
+        assert [c.tag for c in url] in ([ns + "loc"], [ns + "loc", ns + "lastmod"])
+        lastmod = url.find(ns + "lastmod")
+        if lastmod is not None:
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", lastmod.text)
+        locs.append(url.find(ns + "loc").text)
+    assert len(locs) == len(set(locs))
+    paths = [loc.removeprefix(SITE_URL + "/") for loc in locs]
+    assert all(loc.startswith(SITE_URL + "/") for loc in locs)
+    expected = {"", "vision/", "how-it-works/", "sources/", "late/",
+                *(f"artifacts/{a}/" for a in ARTIFACTS), *(f"sources/{s}/" for s in SOURCES)}
+    assert set(paths) == expected
+    for path in paths:  # every address is a page of the site, never a 404
+        assert (site / path / "index.html").is_file()
+    # The sitemap the build wrote: the same pages but the one added after it
+    built = (site / "sitemap.xml").read_text()
+    assert f"<loc>{SITE_URL}/</loc>" in built and "404" not in built and "late/" not in built
+    assert all(f"<loc>{SITE_URL}/artifacts/{a}/</loc><lastmod>" in built for a in ARTIFACTS)
+
+
+def test_robots_txt_points_to_the_sitemap(tmp_path):
+    build_site.build(tmp_path / "site")
+    robots = (tmp_path / "site" / "robots.txt").read_text()
+    assert "User-agent: *\nAllow: /\n" in robots
+    assert "Sitemap: https://opendata.unytics.io/sitemap.xml" in robots

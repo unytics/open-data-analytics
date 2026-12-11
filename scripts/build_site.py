@@ -19,7 +19,8 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 - /how-it-works/: the technical side of the gallery, kept off the home page;
 - /favicon.svg, /favicon.ico, /apple-touch-icon.png, /og-image.png, /logo.svg, /hero-*.webp|jpg: copied from static/
   (scripts/brand_assets.mjs);
-- /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools.
+- /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools;
+- /sitemap.xml: every page written above but the 404 (scripts/sitemap.py); /robots.txt comes from static/.
 
 Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
 index (CI and deploy do).
@@ -53,6 +54,7 @@ from catalog import (  # noqa: E402
     load_artifacts,
     load_sources,
 )
+from sitemap import sitemap_xml  # noqa: E402
 
 REPO_URL = "https://github.com/unytics/open-data-analytics"
 BI_URL = "https://unytics.io/bi-components/"
@@ -997,6 +999,7 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
                                    '<h1>Not found</h1><p class="lede">This page does not exist. '
                                    'Back to the <a href="/">gallery</a>.</p>', csp=csp))
     write(out / "catalog.json", catalog_json(artifacts, sources))
+    write(out / "sitemap.xml", sitemap_xml(out, src, artifacts))  # last: from the pages written above
     print(f"built {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: "
           f"{len(artifacts)} artifacts, {len(sources)} sources")
 
