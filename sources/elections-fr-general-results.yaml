@@ -1,0 +1,60 @@
+attribution: Ministère de l'Intérieur, Données des élections agrégées (data.gouv.fr), Licence Ouverte 2.0
+columns:
+- description: 'Scrutin : année_type_tour (pres, legi, euro, regi, dpmt, cant, muni ; t1 ou t2), par exemple 2022_pres_t1'
+  name: id_election
+  type: VARCHAR
+- description: Code du département ; outre-mer en ZA (Guadeloupe), ZB (Martinique), ZC (Guyane), ZD (La Réunion),
+    ZM, ZN, ZP, ZS, ZW, ZX, ZZ (Français de l'étranger) ou en 971 à 988 selon les scrutins
+  name: code_departement
+  type: VARCHAR
+- description: Nom du département
+  name: libelle_departement
+  type: VARCHAR
+- description: Code INSEE de la commune
+  name: code_commune
+  type: VARCHAR
+- description: Nom de la commune
+  name: libelle_commune
+  type: VARCHAR
+- description: Code du bureau de vote
+  name: code_bv
+  type: VARCHAR
+- description: Inscrits sur les listes électorales
+  name: inscrits
+  type: INTEGER
+- description: Inscrits n'ayant pas voté
+  name: abstentions
+  type: INTEGER
+- description: Votants
+  name: votants
+  type: INTEGER
+- description: 'Bulletins blancs (vide avant 2017 : comptés avec les nuls)'
+  name: blancs
+  type: INTEGER
+- description: Bulletins nuls (blancs et nuls ensemble avant 2017)
+  name: nuls
+  type: INTEGER
+- description: Suffrages exprimés
+  name: exprimes
+  type: INTEGER
+cors: true
+description: 'Une ligne par bureau de vote et par scrutin (présidentielles, législatives, européennes, régionales,
+  départementales, cantonales, municipales, de 1999 à 2026) : inscrits, abstentions, votants, blancs, nuls et exprimés.
+  id_election suit le format année_type_tour, par exemple 2022_pres_t1.'
+format: parquet
+homepage: https://www.data.gouv.fr/datasets/donnees-des-elections-agregees/
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+notes: 'Fichier de 71 Mo, CORS non testé : un miroir est conseillé. Le tableau de bord n''utilise que des sommes,
+  donc un miroir agrégé par scrutin et commune (sans code_bv) avec les colonnes ci-dessus suffit. Mayotte, les collectivités
+  d''outre-mer et les Français de l''étranger manquent en 2002 et 2007 ; les municipales d''avant 2014 sont partielles
+  ; les codes des départements d''outre-mer changent selon les scrutins (ZA ou 971).'
+original_url: https://data-pipeline-open.s3.sbg.io.cloud.ovh.net/elections/general_results.parquet
+publisher: Ministère de l'Intérieur, agrégé par data.gouv.fr
+size: 71 MB
+tags:
+- elections
+- france
+- abstention
+title: Élections françaises depuis 1999, résultats généraux par bureau de vote
+update_frequency: after each election
