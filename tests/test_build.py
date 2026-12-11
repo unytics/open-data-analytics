@@ -399,3 +399,26 @@ def test_llms_txt(tmp_path):
         assert url.startswith("https://"), url
     assert "llms.txt" not in (site / "sitemap.xml").read_text()
     assert "ChatGPT" not in text
+
+
+def test_the_place_of_the_key_figures():
+    """render.mjs writes the key figures read from the frame in place of the text version (scripts/key_figures.mjs):
+    the build gives it the language of the page and the date of the data of each source when it knows it."""
+    import json
+    for aid, meta in ARTIFACTS.items():
+        out = build_site.artifact_page(aid, meta, SOURCES, CSP)
+        after = out[out.index('id="oda-after"'):]
+        info = json.loads(re.search(r"<!--oda-figures (\{.*?\})-->", after).group(1))
+        assert info["lang"] == meta["lang"] and [s["title"] for s in info["sources"]] == [SOURCES[s]["title"] for s in meta["sources"]]
+        assert after.index("<!--oda-figures") < after.index('<section class="oda-footer"')
+        assert after.count("<!--oda-text--><details>") == 1 and after.count("</details><!--/oda-text-->") == 1
+    # The refresh of the mirror the fragment reads; none for an original file read live
+    info = lambda aid: json.loads(re.search(r"<!--oda-figures (\{.*?\})-->", build_site.artifact_page(aid, ARTIFACTS[aid], SOURCES, CSP)).group(1))
+    assert info("co2-emissions-world")["sources"] == [{"title": SOURCES["owid-co2"]["title"],
+                                                       "mirror_refreshed": str(SOURCES["owid-co2"]["mirror_refreshed"])}]
+    assert info("earthquakes-month")["sources"][0]["mirror_refreshed"] is None
+    # No "--" in the comment, whatever the titles say
+    meta = {**ARTIFACTS["co2-emissions-world"]}
+    sources = {**SOURCES, "owid-co2": {**SOURCES["owid-co2"], "title": "A -- title -->"}}
+    comment = build_site.figures_placeholder(meta, sources, "")
+    assert comment.count("--") == 2 and comment.endswith("-->") and json.loads(comment[15:-3])["sources"][0]["title"] == "A -- title -->"

@@ -57,6 +57,7 @@ from catalog import (  # noqa: E402
     SITE_URL,
     host_of,
     load_artifacts,
+    mirror_url_from_artifact,
     load_sources,
 )
 from sitemap import lastmod, sitemap_xml  # noqa: E402
@@ -286,6 +287,21 @@ footer.site .links{{display:flex;flex-direction:column;gap:6px}}
 .oda-footer summary{{cursor:pointer;font-weight:600}}
 .oda-text{{margin:8px 0 0;color:var(--ink);max-width:75ch}}
 .oda-text h2,.oda-text h3{{font-size:16px;margin:12px 0 4px}}
+/* Key figures (scripts/key_figures.mjs, written by render.mjs): the text of the dashboard with its values, under the frame */
+.oda-figures{{margin:28px 0 0;padding:22px 0 0;border-top:1px solid var(--rule);font-size:15px;color:var(--muted);max-width:90ch}}
+.oda-figures h2{{font-size:17px;margin:0 0 4px;color:var(--ink)}}
+.oda-figures h3{{font-size:15px;margin:16px 0 6px;color:var(--ink)}}
+.oda-figures p{{margin:0 0 8px}}
+.oda-figures .oda-asof{{font-size:13px;margin-bottom:12px}}
+.oda-figures .oda-finding{{color:var(--ink);font-weight:600}}
+.oda-kpis{{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:10px;margin:12px 0}}
+.oda-kpis div{{padding:10px 12px;border:1px solid var(--rule);border-radius:8px}}
+.oda-kpis dt{{font-size:13px}}
+.oda-kpis dd{{margin:2px 0 0;font-size:18px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}}
+.oda-charts{{margin:8px 0;padding-left:1.1em}}
+.oda-charts li{{margin-bottom:4px}}
+.oda-figures table{{font-size:13px}}
+.oda-figures th,.oda-figures td{{padding:6px 10px}}
 @media(max-width:720px){{.oda-footer{{grid-template-columns:minmax(0,1fr)}}#oda-stage iframe{{border-radius:8px}}}}
 /* Cards: shared parts */
 .card{{position:relative;display:flex;flex-direction:column;min-width:0}}
@@ -1173,9 +1189,22 @@ def labels(lang: str) -> dict[str, str]:
         "reuse_text": ("Un seul fichier HTML, qui lit les données publiques depuis votre navigateur : ouvrez-le n'importe où, ou"
                        " modifiez-le." if fr else "One HTML file that reads the public data from your browser: open it anywhere, or edit it."),
         "claude": "Faire un tableau de ce genre dans Claude" if fr else "Build one like it in Claude",
-        "noscript": ("Ce tableau de bord a besoin de JavaScript : téléchargez le HTML ci-dessous, ou lisez sa version texte."
-                     if fr else "This dashboard needs JavaScript: download its HTML below, or read its text version."),
+        "noscript": ("Ce tableau de bord a besoin de JavaScript : lisez son texte ci-dessous, ou téléchargez son HTML."
+                     if fr else "This dashboard needs JavaScript: read its text below, or download its HTML."),
     }
+
+
+def figures_placeholder(meta: dict, sources: dict[str, dict], fragment: str) -> str:
+    """Where scripts/render.mjs writes the key figures of the artifact (scripts/key_figures.mjs), read from its frame
+    once rendered without error; they replace the text version (between <!--oda-text--> and <!--/oda-text-->). The
+    comment tells it the language of the page and, for each source, the date of its data when the build knows it:
+    the refresh of the mirror the fragment reads (none for an original file, read live)."""
+    info = {"lang": meta.get("lang", "en"), "sources": [
+        {"title": sources[sid]["title"],
+         "mirror_refreshed": (str(sources[sid]["mirror_refreshed"]) if sources[sid].get("mirror")
+                              and mirror_url_from_artifact(sid) in fragment and sources[sid].get("mirror_refreshed") else None)}
+        for sid in meta.get("sources", [])]}
+    return "<!--oda-figures " + json.dumps(info, ensure_ascii=False).replace("--", "-\\u002d") + "-->"
 
 
 def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src: Path = ARTIFACTS_DIR) -> str:
@@ -1195,7 +1224,8 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 <div data-oda-artifact="{E(aid)}" data-lang="{E(lang)}" data-title="{E(meta['title'])}" hidden data-pagefind-filter="type:Dashboard" data-pagefind-meta="image:/artifacts/{E(aid)}/thumbnail.png"></div>
 <noscript><p>{t['noscript']}</p></noscript></div>"""
     # A <section>, not a <footer>: Pagefind skips <footer> elements, and this is the text of the page
-    after = f"""<section class="oda-footer" lang="{E(lang)}">
+    after = f"""{figures_placeholder(meta, sources, fragment)}
+<section class="oda-footer" lang="{E(lang)}">
 <div><h2>{t['about']}</h2>
 <p>{E(meta['description'])}</p>
 <h2>{t['sources']}</h2>
@@ -1204,9 +1234,9 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 <p>{t['reuse_text']}</p>
 <p class="oda-actions"><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html">{t['download']}</a><a class="btn ghost" href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
 <p><a href="/use-in-claude/">{t['claude']}</a></p></div>
-<details><summary>{t['text']}</summary><div class="oda-text">
+<!--oda-text--><details><summary>{t['text']}</summary><div class="oda-text">
 {fragment_text(fragment)}
-</div></details>
+</div></details><!--/oda-text-->
 </section>"""
     graph = [dashboard(aid, meta, sources, src), organization(),
              breadcrumbs((t["gallery"], "/"), (meta["title"], f"/artifacts/{aid}/"))]

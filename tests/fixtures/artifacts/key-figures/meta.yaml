@@ -1,0 +1,7 @@
+id: key-figures
+title: "Fixture key-figures"
+description: >-
+  A fixture of the tests (tests/render.test.mjs): the key figures render.mjs writes into the page, never published.
+lang: en
+sources: [owid-co2]
+created: 2026-12-11

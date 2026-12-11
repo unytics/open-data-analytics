@@ -17,7 +17,10 @@
 //   when the page is loaded again;
 // - the page to download (/artifacts/<id>/<id>.html, a page of its own) shows an error (--no-download skips it).
 // Then it captures the frame at 1200 px wide, reduced to 600x375, into artifacts/<id>/thumbnail.png (when the artifact
-// is one of the repository) and _site/artifacts/<id>/.
+// is one of the repository) and _site/artifacts/<id>/, and writes the key figures read from the frame (its text, the
+// values of its score cards, the summaries of its charts, the first rows of its tables: scripts/key_figures.mjs) into
+// _site/artifacts/<id>/index.html, in place of the text version of the build. An artifact that fails keeps its text
+// version, without figures.
 // The failures are also written as Markdown to $GITHUB_STEP_SUMMARY, when it is set (GitHub Actions).
 // --no-fail (deploy): report the failures but exit 0 and keep the previous thumbnail of a failing artifact, so
 // that an outage of one upstream source does not block the publication of the gallery.
@@ -28,6 +31,7 @@ import { readFile, writeFile, readdir, stat, mkdir, appendFile, access } from 'n
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkThemeSwitch, dashboardFrame, seeTheme, themeProblems } from './theme_check.mjs';
+import { EXTRACT, MAX_ROWS, injectKeyFigures, keyFiguresHtml, pageInfo } from './key_figures.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_URL = 'https://opendata.unytics.io';
@@ -174,7 +178,9 @@ async function renderOne(browser, base, id, colorScheme = 'light') {
     problems.push(...themeProblems(again, 'dark', 'after a reload'));
   }
   let thumb = null;
+  let figures = null;
   if (!problems.length && colorScheme === 'light') {
+    figures = await target.evaluate(EXTRACT, MAX_ROWS).catch(() => null);
     await page.waitForTimeout(1500); // let the charts finish their animation
     const box = await page.locator('#oda-stage').boundingBox();
     const width = Math.min(1200, Math.round(box.width));
@@ -182,7 +188,7 @@ async function renderOne(browser, base, id, colorScheme = 'light') {
     thumb = await shrink(browser, await page.screenshot({ type: 'png', fullPage: true, clip }));
   }
   await ctx.close();
-  return { id, ms, components: states.length, problems, thumb };
+  return { id, ms, components: states.length, problems, thumb, figures };
 }
 
 // The page to download: a page of its own (bi-components.js, DuckDB-WASM in the page). Its mirrors are read from
@@ -229,6 +235,19 @@ async function summary(results) {
   await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
 }
 
+// The key figures of an artifact rendered without error, into its page of the built site
+async function writeKeyFigures(id, figures) {
+  const file = join(SITE, 'artifacts', id, 'index.html');
+  const page = await readFile(file, 'utf8').catch(() => '');
+  const info = pageInfo(page);
+  const section = info && figures ? keyFiguresHtml(figures, { lang: info.lang, sources: info.sources }) : null;
+  const written = section ? injectKeyFigures(page, section) : null;
+  if (!written) return 'no key figures: the text version is kept';
+  await writeFile(file, written);
+  const count = (kind) => figures.filter((f) => f.kind === kind).length;
+  return `key figures: ${count('kpi')} values, ${count('chart')} charts, ${count('table')} tables`;
+}
+
 const artifacts = (await readdir(join(SITE, 'artifacts'), { withFileTypes: true }))
   .filter(d => d.isDirectory() && (!ONLY || ONLY.includes(d.name))).map(d => d.name).sort();
 if (!artifacts.length) { console.error(`no artifact in ${SITE}/artifacts: build the site first`); process.exit(1); }
@@ -261,7 +280,8 @@ for (const id of artifacts) {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'thumbnail.png'), r.thumb);
   }
-  console.log(`ok   ${id} (${r.ms} ms, ${r.components} components, thumbnail ${Math.round(r.thumb.length / 1000)} KB)`);
+  const figures = await writeKeyFigures(id, r.figures);
+  console.log(`ok   ${id} (${r.ms} ms, ${r.components} components, thumbnail ${Math.round(r.thumb.length / 1000)} KB, ${figures})`);
 }
 await browser.close();
 server.close();

@@ -1,0 +1,9 @@
+<h1>France emitted <inline-value table="france_2020" measure="max(co2)" format="int"></inline-value> Mt of CO₂ in 2020</h1>
+<p>A paragraph of the fixture &lt;b&gt; with markup in its text.</p>
+<source-table name="co2" format="parquet" url="../../data/owid-co2.parquet"></source-table>
+<source-view name="france_2020">select * from co2 where country = 'France' and year = 2020</source-view>
+<source-view name="big_2020">select * from co2 where country in ('France', 'Germany', 'Italy', 'Spain') and year = 2020</source-view>
+<score-card title="France, 2020 (Mt)" table="france_2020" measure="max(co2)" format="int"></score-card>
+<h2>By country</h2>
+<bar-chart title="Four countries in 2020 (Mt)" table="big_2020" measure="max(co2) as CO2" by="country" format="int"></bar-chart>
+<data-table title="The four" table="big_2020" measure="max(co2) as CO2" by="country" sort-by="CO2 desc" format="int"></data-table>
