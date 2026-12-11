@@ -25,7 +25,7 @@ def test_every_artifact_page_is_the_host_with_its_attributions():
         first = re.search(r"<(?!head)[a-z]+[^>]*>", head).group(0)
         assert first.startswith('<meta http-equiv="Content-Security-Policy"'), (aid, first)
         assert out.count("Content-Security-Policy") == 1
-        assert '<script type="module" src="/assets/host.js"></script>' in out
+        assert f'<script type="module" src="/assets/host.js?v={build_site.asset_version()}"></script>' in out
         assert f'data-oda-artifact="{aid}"' in out and f'lang="{meta["lang"]}"' in out
         assert f'<title>{build_site.E(meta["title"])}: Open Data Analytics</title>' in out
         assert 'id="oda-stage"' in out and 'id="oda-main"' in out and 'id="oda-after"' in out
@@ -154,7 +154,7 @@ def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
     assert '<a class="btn ghost" href="/vision/">Our vision</a>' in intro
     assert 'href="/how-it-works/"' in intro and "reviewed" in intro
     assert f'value="{build_site.MCP_URL}"' in intro and 'data-oda-copy="oda-mcp-url-top"' in intro
-    assert '<img src="/logo.svg"' in intro
+    assert '<img src="/logo.svg?v=' in intro
     page = build_site.how_it_works(ARTIFACTS, SOURCES, CSP)
     assert "DuckDB-WASM" in page and build_site.BI_URL in page and build_site.MCP_URL in page and "data-pagefind-body" in page
     page = build_site.vision(CSP)
@@ -171,10 +171,21 @@ def test_the_hero_shows_a_real_dashboard_without_layout_shift():
     shots = [i for i in imgs if "/hero-" in i]
     assert len(shots) == 2  # light and dark
     for theme, img in zip(("light", "dark"), shots):
-        assert f'src="/hero-{theme}.jpg"' in img and f'width="{width}" height="{height}"' in img
+        assert f'src="/hero-{theme}.jpg?v=' in img and f'width="{width}" height="{height}"' in img
         assert f'alt="{build_site.E(ARTIFACTS[aid]["title"])}' in img
-        assert f'/hero-{theme}-{width}.webp {width}w' in hero
+        assert re.search(rf'/hero-{theme}-{width}\.webp\?v=[0-9a-f]{{10}} {width}w', hero)
     assert 'fetchpriority="high"' in shots[0] and 'loading="lazy"' in shots[1]
     for name in [f"hero-{t}{s}" for t in ("light", "dark") for s in (f"-{width}.webp", f"-{width // 2}.webp", ".jpg")]:
         size = (build_site.STATIC_DIR / name).stat().st_size
         assert 0 < size < 250_000, name
+
+
+def test_assets_are_versioned_by_their_content(tmp_path):
+    build_site.build(tmp_path / "site")
+    site = tmp_path / "site"
+    out = (site / "index.html").read_text()
+    v = build_site.asset_version()
+    for name in ("site.css", "theme.js", "host.js"):
+        assert f"/assets/{name}?v={v}" in out
+    assert v == build_site._version(((site / "assets" / "site.css").read_text() + (site / "assets" / "theme.js").read_text()
+                                     + (site / "assets" / "host.js").read_text()).encode())

@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import functools
+import hashlib
 import html
 import json
 import os
@@ -447,6 +449,25 @@ def social_tags(*, title: str, description: str, path: str, lang: str, og_type: 
 """
 
 
+# The CDN in front of the site keeps /assets/* and the files of static/ for hours: a new build would pair new pages with
+# the old styles. Their addresses carry a version, the start of the SHA-256 of their content (?v=...), so a page asks
+# for exactly the files it was built with.
+def _version(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+@functools.cache
+def asset_version() -> str:
+    """One version for /assets/site.css, theme.js and host.js, written together."""
+    return _version((site_css() + THEME_JS + host_js()).encode())
+
+
+def static_url(name: str) -> str:
+    """/<name> of static/, versioned by its content."""
+    path = STATIC_DIR / name
+    return f"/{name}?v={_version(path.read_bytes())}" if path.exists() else f"/{name}"
+
+
 def layout(title: str, body: str, *, csp: str, after: str = "", description: str = "", lang: str = "en",
            pagefind_body: bool = False, section: str = "", path: str = "/", og_title: str = "",
            og_type: str = "website", image: tuple[str, int, int, str] = OG_IMAGE) -> str:
@@ -464,9 +485,9 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
-<script type="module" src="/assets/host.js"></script>
-<link rel="stylesheet" href="/assets/site.css">
+{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js?v={asset_version()}"></script>
+<script type="module" src="/assets/host.js?v={asset_version()}"></script>
+<link rel="stylesheet" href="/assets/site.css?v={asset_version()}">
 </head>
 <body>
 <a class="skip" href="#oda-main">Skip to content</a>
@@ -582,9 +603,9 @@ def hero_shot(artifacts: dict[str, dict]) -> str:
     sizes = "(max-width: 860px) calc(100vw - 32px), 780px"
 
     def picture(theme: str, extra: str) -> str:
-        srcset = f"/hero-{theme}-{width // 2}.webp {width // 2}w, /hero-{theme}-{width}.webp {width}w"
+        srcset = f"{static_url(f'hero-{theme}-{width // 2}.webp')} {width // 2}w, {static_url(f'hero-{theme}-{width}.webp')} {width}w"
         return (f'<picture class="{theme}"><source type="image/webp" srcset="{srcset}" sizes="{sizes}">'
-                f'<img src="/hero-{theme}.jpg" width="{width}" height="{height}" alt="{E(meta["title"])}. {E(meta["description"])}"'
+                f'<img src="{static_url(f"hero-{theme}.jpg")}" width="{width}" height="{height}" alt="{E(meta["title"])}. {E(meta["description"])}"'
                 f' decoding="async"{extra}></picture>')
     # Light: the image of the first paint (fetchpriority); dark: loaded only when shown (lazy is ignored while hidden)
     return f"""<a class="shot" href="/artifacts/{aid}/" hreflang="{E(meta.get('lang', 'en'))}">
@@ -597,7 +618,7 @@ def hero(artifacts: dict[str, dict]) -> str:
     """The top of the home page, after the image for social networks (og-image.png): no technical detail here."""
     return f"""<section class="hero" aria-labelledby="hero-title"><div class="wrap">
 <div class="pitch">
-<p class="brand"><img src="/logo.svg" width="34" height="34" alt="">{SITE_NAME}</p>
+<p class="brand"><img src="{static_url('logo.svg')}" width="34" height="34" alt="">{SITE_NAME}</p>
 <h1 id="hero-title">{HEADLINE}</h1>
 <p class="lede">Explore public data with one connector in your Claude or ChatGPT. Propose your dashboard from Claude,
 no repository needed: it is reviewed, then published for everyone.</p>

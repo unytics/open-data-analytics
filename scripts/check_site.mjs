@@ -85,7 +85,7 @@ const hero = await page.evaluate(() => {
   return { href: document.querySelector('.hero a.shot')?.getAttribute('href'), loaded: Boolean(img?.complete && img.naturalWidth),
     src: img?.currentSrc || '', connector: document.getElementById('oda-mcp-url-top')?.value || '' };
 });
-if (!hero.loaded || !hero.src.endsWith('.webp')) problems.push(`the capture of the hero does not load as WebP: ${hero.src}`);
+if (!hero.loaded || !new URL(hero.src || 'x:', base).pathname.endsWith('.webp')) problems.push(`the capture of the hero does not load as WebP: ${hero.src}`);
 if (!hero.href || !artifactIds.includes(hero.href.split('/')[2])) problems.push(`the capture of the hero links to ${hero.href}, not to an artifact`);
 if (!hero.connector.endsWith('/mcp')) problems.push('no address of the connector in the hero');
 
