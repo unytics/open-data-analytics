@@ -1,5 +1,5 @@
 """FirestoreRecords: the records of the ArtifactStore (store.py) in Firestore, through its REST API (no client library:
-urllib and the token of the runtime account, from the metadata server of Cloud Run).
+kept-open HTTPS connections, keepalive.py, and the token of the runtime account, from the metadata server of Cloud Run).
 
 Documents (database ODA_FIRESTORE_DATABASE, `opendata`, created by Terraform in unytics/terraform):
 
@@ -20,6 +20,7 @@ the number of documents.
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import json
 import os
 import ssl
@@ -31,6 +32,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from .keepalive import Pool
 from .store import PUBLISHED, Artifact, StoreUnavailable, Version, VersionConflict, now
 
 API = "https://firestore.googleapis.com/v1"
@@ -45,24 +47,26 @@ def _context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile if cafile and Path(cafile).exists() else None)
 
 
+_POOL = Pool(_context())
+
+
 def urllib_transport(method: str, url: str, body: dict | None, headers: dict) -> tuple[int, Any]:
-    request = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={**headers, **({"Content-Type": "application/json"} if body is not None else {})})
+    """One call of the REST API, on a connection kept open between calls (keepalive.py): no TCP and TLS handshake
+    with firestore.googleapis.com on each vote."""
+    data = json.dumps(body).encode() if body is not None else None
     try:
-        with urllib.request.urlopen(request, timeout=10, context=_context()) as response:
-            data = response.read()
-            return response.status, json.loads(data) if data else None
-    except urllib.error.HTTPError as error:
-        try:
-            return error.code, json.loads(error.read() or b"null")
-        except ValueError:
-            return error.code, None
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise StoreUnavailable(f"Firestore cannot be reached: {getattr(error, 'reason', error)}") from None
+        answer = _POOL.request(method, url, data, {**headers, **({"Content-Type": "application/json"} if data is not None else {})})
+    except (OSError, http.client.HTTPException) as error:
+        raise StoreUnavailable(f"Firestore cannot be reached: {type(error).__name__}") from None
+    try:
+        return answer.status, json.loads(answer.body) if answer.body else None
+    except ValueError:
+        return answer.status, None
 
 
 class MetadataToken:
-    """The access token of the runtime account (Cloud Run metadata server), renewed a minute before it expires."""
+    """The access token of the runtime account (Cloud Run metadata server), kept until a minute before it expires
+    (about an hour): one call to the metadata server per hour and instance, none on a vote."""
 
     def __init__(self) -> None:
         self._token: str | None = None
