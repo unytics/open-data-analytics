@@ -3,6 +3,9 @@
 # ever pushes to main (the branch is protected). The thumbnails committed in artifacts/ are the fallback when an
 # artifact fails to render here (an upstream source down, say): render.mjs --no-fail reports it and keeps the
 # committed one, so one outage does not block the publication of the whole gallery. Pull requests are strict.
+# A dashboard merged without thumbnail.png (a pull request of save_artifact) gets its thumbnail here, into _site, before
+# the search index, the check and the upload: the build links it already (card, og:image, JSON-LD image); if its first
+# render fails, render.mjs --no-fail puts the image of the site in its place.
 #
 # Cloudflare keeps the pages and assets of opendata.unytics.io at its edge for hours: once GitHub Pages serves the new
 # version, the job purge purges the URLs of the files this deployment changed (scripts/deploy_manifest.py: the manifest
