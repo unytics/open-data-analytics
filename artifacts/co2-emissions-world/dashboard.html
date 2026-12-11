@@ -1,16 +1,7 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CO₂ emissions of the world</title>
-<script src="https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js" defer></script>
 <style>
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-</head>
-<body>
 <h1>Global CO₂ emissions hit a record in 2025, while France's fell to their lowest since 1955</h1>
 <p class="lede">Annual CO₂ emissions from fossil fuels and industry by country, 1900-2025, from Our World in Data (Global Carbon Project). Who emits the most today, and who has emitted the most in total?</p>
 <p class="note">Read from a Parquet mirror of 13 useful columns since 1900 (0.7 MB) instead of the original 34 MB CSV.</p>
@@ -19,18 +10,17 @@
   columns="country, iso_code, year, make_date(year::int, 1, 1) as date, population, co2, co2_per_capita, share_global_co2, cumulative_co2, consumption_co2_per_capita">
 </source-table>
 <source-view name="countries">select * from co2 where iso_code is not null and iso_code not like 'OWID%'</source-view>
+<source-view name="countries_2025">select * from co2 where iso_code is not null and iso_code not like 'OWID%' and year = 2025</source-view>
 <source-view name="world">select * from co2 where country = 'World'</source-view>
 
 <bi-row>
-  <score-card title="World, 2025 (Mt CO₂)" table="world" measure="max(co2) filter (where year = 2025)" format="int"></score-card>
-  <score-card title="Per person, world (t)" table="world" measure="max(co2_per_capita) filter (where year = 2025)" format="dec"></score-card>
-  <score-card title="France, 2025 (Mt CO₂)" table="countries" measure="max(co2) filter (where country = 'France' and year = 2025)" format="int"></score-card>
-  <score-card title="China's share, 2025" table="countries" measure="max(share_global_co2) filter (where country = 'China' and year = 2025) / 100" format="pct"></score-card>
+  <score-card title="World, 2025 (Mt CO₂)" table="world" measure="max(case when year = 2025 then co2 end)" format="int"></score-card>
+  <score-card title="Per person, world (t)" table="world" measure="max(case when year = 2025 then co2_per_capita end)" format="dec"></score-card>
+  <score-card title="France, 2025 (Mt CO₂)" table="countries" measure="max(case when country = 'France' and year = 2025 then co2 end)" format="int"></score-card>
+  <score-card title="China's share, 2025" table="countries" measure="max(case when country = 'China' and year = 2025 then share_global_co2 end) / 100" format="pct"></score-card>
 </bi-row>
 <line-chart title="World emissions (Mt CO₂)" table="world" measure="max(co2) as CO2" by="date" format="int" height="260px" annotations="2020-01-01:Covid"></line-chart>
 <bi-row>
-  <bar-chart title="Largest emitters in 2025 (Mt)" table="countries" measure="max(co2) as CO2" by="country" where="year = 2025" horizontal sort-by="CO2 desc" limit="12" format="int"></bar-chart>
+  <bar-chart title="Largest emitters in 2025 (Mt)" table="countries_2025" measure="max(co2) as CO2" by="country" horizontal sort-by="CO2 desc" limit="12" format="int"></bar-chart>
   <bar-chart title="Cumulative emissions since 1750 (Mt)" table="countries" measure="max(cumulative_co2) as Cumulative" by="country" horizontal sort-by="Cumulative desc" limit="12" format="int"></bar-chart>
 </bi-row>
-</body>
-</html>

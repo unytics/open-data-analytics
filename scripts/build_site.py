@@ -2,13 +2,21 @@
 
     python scripts/build_site.py [--out _site]
 
+The site is one Host (assets/host.js, see scripts/host.js) on every page, with navigation without reload. Each
+artifact is a fragment (artifacts/<id>/dashboard.html) that the Host shows with embedDashboard of BI Components in a
+sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
+
 - /index.html: the gallery (cards: thumbnail, title, description, sources) and the Pagefind search box;
-- /artifacts/<id>/index.html: each artifact as written, plus, injected here, the Content-Security-Policy
-  (first element of <head>) and a footer with the description, the sources, their licences and attributions;
+- /artifacts/<id>/index.html: the page of an artifact, for direct links, search engines and Pagefind: its title,
+  description, sources with their licences and attributions, the text of the fragment, and the Host that shows it;
+- /artifacts/<id>/dashboard.html: the fragment, which the Host fetches;
+- /artifacts/<id>/<id>.html: the page to download, a whole document of its own (bi-components.js, the fragment with the
+  addresses of the mirrors made absolute, the attributions);
 - /sources/<id>/: one page per source (description, licence, attribution, columns, artifacts that use it);
 - /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools.
 
-Run `npx pagefind --site _site` afterwards for the search index (CI and deploy do).
+Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
+index (CI and deploy do).
 """
 
 from __future__ import annotations
@@ -17,8 +25,10 @@ import argparse
 import datetime as dt
 import html
 import json
+import os
 import re
 import shutil
+from html.parser import HTMLParser
 import sys
 from pathlib import Path
 
@@ -26,6 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from catalog import (  # noqa: E402
     ARTIFACTS_DIR,
     BI_COMPONENTS_BASE,
+    BI_COMPONENTS_HOST,
+    BI_COMPONENTS_SCRIPT,
     BI_COMPONENTS_VERSION,
     DATA_DIR,
     ROOT,
@@ -37,8 +49,17 @@ from catalog import (  # noqa: E402
 
 REPO_URL = "https://github.com/unytics/open-data-analytics"
 BI_URL = "https://unytics.io/bi-components/"
+UNYTICS_URL = "https://unytics.io"
 JSDELIVR = "https://cdn.jsdelivr.net"
 DUCKDB_EXTENSIONS = "https://extensions.duckdb.org"
+PLAUSIBLE = "https://plausible.io"
+# Audience measurement (Plausible, the same site as bi-components: data-domain unytics.io, filtered by hostname), on
+# the pages of the Host only: never in the frame of an artifact nor in the page to download. Written only when the
+# build runs with ODA_ANALYTICS=1 (deploy.yml): local builds and CI send nothing. Plausible follows history.pushState
+# by itself, so each page of the navigation without reload is counted.
+ANALYTICS = """<script defer data-domain="unytics.io" src="https://plausible.io/js/script.js"></script>
+<script>window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments) }</script>
+"""
 INTER = BI_COMPONENTS_BASE + "inter.woff2"
 
 E = html.escape
@@ -46,55 +67,39 @@ E = html.escape
 # --- Content-Security-Policy ----------------------------------------------------------------------------------
 
 
-def artifact_csp(meta: dict, sources: dict[str, dict], page: str) -> str:
-    """The policy of one artifact page.
+def site_csp(sources: dict[str, dict]) -> str:
+    """The policy of every page of the site: each page is the Host, which may show any artifact.
 
-    Scripts: jsDelivr (BI Components, then the DuckDB-WASM, ECharts and SSF modules it imports), the site itself
-    for /assets/theme.js (the light/dark switch the build adds), no inline script, and 'wasm-unsafe-eval' to compile
-    DuckDB's WebAssembly. DuckDB runs in a worker created from a
-    blob: URL, which inherits this policy. Connections: the site itself (mirrors in /data/), jsDelivr (the
-    .wasm files), extensions.duckdb.org (the Parquet extension) and the hosts of the original files the page
-    reads, nothing else.
+    Scripts: the site itself (theme.js, host.js, Pagefind), jsDelivr (bi-components-host.js, the DuckDB engine and
+    DuckDB-WASM in the Host; bi-components.js, ECharts and SSF in the frames), 'wasm-unsafe-eval' to compile the
+    WebAssembly of DuckDB and Pagefind, plausible.io (audience, deploy only). 'unsafe-inline' is for the frames of
+    embedDashboard: a frame written inline (srcdoc) inherits the policy of its parent, and the scripts of an artifact are
+    inline; the only inline script of the pages of the site is the one-line queue of Plausible. A frame adds its own policy on top (connect-src 'none': no network). DuckDB runs in a worker created
+    from a blob: URL, Pagefind in one of the site. Connections, from the Host only: the site (fragments, mirrors in /data/, Pagefind), jsDelivr
+    (the .wasm files), extensions.duckdb.org (the Parquet extension) and the hosts of the original files of the catalog.
     """
-    hosts = []
-    for sid in meta.get("sources") or []:
-        url = sources.get(sid, {}).get("original_url", "")
-        if url and url in page:
-            hosts.append("https://" + host_of(url))
-    connect = " ".join(["'self'", JSDELIVR, DUCKDB_EXTENSIONS, *sorted(set(hosts))])
+    hosts = sorted({"https://" + host_of(s["original_url"]) for s in sources.values() if s.get("original_url")})
+    connect = " ".join(["'self'", JSDELIVR, DUCKDB_EXTENSIONS, PLAUSIBLE, *hosts])
     return "; ".join([
         "default-src 'none'",
-        # 'self': /assets/theme.js of the site, the light/dark switch (an artifact may load no script of its own:
-        # the validator allows bi-components.js only)
-        f"script-src 'self' {JSDELIVR} 'wasm-unsafe-eval'",
-        "worker-src blob:",
+        f"script-src 'self' 'unsafe-inline' {JSDELIVR} {PLAUSIBLE} 'wasm-unsafe-eval'",
+        "worker-src 'self' blob:",
         f"connect-src {connect}",
         f"style-src 'self' 'unsafe-inline' {JSDELIVR}",
-        f"font-src {JSDELIVR}",
+        f"font-src {JSDELIVR} data:",
         "img-src 'self' data: blob:",
         "base-uri 'none'",
         "form-action 'none'",
     ])
 
 
-GALLERY_CSP = "; ".join([
-    "default-src 'none'",
-    "script-src 'self' 'wasm-unsafe-eval'",
-    "connect-src 'self'",
-    f"style-src 'self' 'unsafe-inline'",
-    f"font-src {JSDELIVR}",
-    "img-src 'self' data:",
-    "base-uri 'none'",
-    "form-action 'none'",
-])
-
 # --- Light and dark ---------------------------------------------------------------------------------------------
 #
 # Every page of the site is light by default, for everyone, whatever the browser prefers: the build writes
-# <html data-theme="light">, which layout.css of BI Components follows (color-scheme), and so does the CSS of the
-# gallery. A button in the header of the gallery and in the footer of each artifact switches to dark; theme.js,
+# <html data-theme="light">, which the CSS of the site follows. The button of the header switches to dark; theme.js,
 # served by the site (no inline script), keeps the choice in localStorage, shared by every page of the gallery, and
-# applies it from <head>, before the first paint.
+# applies it from <head>, before the first paint. The Host (host.js) gives the theme to the frame of the artifact
+# (embedDashboard: theme at start, then setState({ theme })), whose components follow it.
 
 THEME_KEY = "oda-theme"
 THEME_JS = f"""// The light/dark switch of the gallery (scripts/build_site.py). Loaded in <head> without defer: the stored
@@ -141,16 +146,6 @@ color:inherit;background:transparent;border:1px solid color-mix(in srgb,CanvasTe
 
 # --- Styles ---------------------------------------------------------------------------------------------------
 
-FOOTER_CSS = f"""
-@font-face{{font-family:Inter;src:url("{INTER}") format("woff2");font-weight:100 900;font-display:swap}}
-.oda-footer{{margin:40px 0 0;padding:18px 0 4px;border-top:1px solid color-mix(in srgb,CanvasText 15%,transparent);font:13px/1.55 Inter,system-ui,sans-serif;color:color-mix(in srgb,CanvasText 70%,transparent);max-width:110ch}}
-.oda-footer p{{margin:0 0 8px}}
-.oda-footer a{{color:inherit}}
-.oda-footer ul{{margin:0 0 8px;padding-left:1.2em}}
-.oda-footer .oda-nav{{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}}
-{THEME_BUTTON_CSS.replace("{", "{{").replace("}", "}}")}
-"""
-
 SITE_CSS = f"""
 @font-face{{font-family:Inter;src:url("{INTER}") format("woff2");font-weight:100 900;font-display:swap}}
 /* Light by default, dark when <html data-theme="dark"> (theme.js): system colours follow color-scheme */
@@ -167,6 +162,7 @@ header.site a.home{{font-weight:700;color:var(--ink);text-decoration:none;letter
 header.site nav{{display:flex;gap:18px;font-size:14px}}
 header.site nav a{{color:var(--muted);text-decoration:none}}
 header.site nav a:hover{{color:var(--ink)}}
+header.site .end{{display:flex;align-items:center;gap:18px;flex-wrap:wrap}}
 h1{{font-size:clamp(28px,4vw,40px);line-height:1.1;letter-spacing:-.02em;margin:36px 0 10px}}
 h2{{font-size:22px;letter-spacing:-.01em;margin:36px 0 12px}}
 .lede{{max-width:70ch;color:var(--muted);margin:0 0 24px;font-size:17px}}
@@ -195,101 +191,127 @@ code{{font-size:.9em;background:var(--panel);padding:1px 4px;border-radius:4px}}
 pre{{background:var(--panel);padding:12px;border-radius:8px;overflow-x:auto;font-size:13px}}
 footer.site{{border-top:1px solid var(--rule);margin-top:48px;font-size:14px;color:var(--muted)}}
 footer.site .wrap{{padding-top:18px;padding-bottom:28px}}
-header.site .end{{display:flex;align-items:center;gap:18px;flex-wrap:wrap}}
+footer.site p{{margin:0 0 8px}}
+footer.site a{{color:inherit}}
+.oda-legal{{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:13px}}
+/* The page of an artifact: a line above the frame, the frame (#oda-stage, kept from page to page), the facts below */
+.oda-crumbs{{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 10px;margin:16px 0 0;font-size:14px;color:var(--muted)}}
+.oda-crumbs a{{color:var(--muted)}}
+.oda-crumbs h1{{font-size:14px;font-weight:600;letter-spacing:0;line-height:1.4;margin:0;color:var(--ink)}}
+#oda-stage{{min-height:60vh;margin-top:4px}}
+#oda-stage[hidden]{{display:none}}
+#oda-stage iframe{{display:block;width:100%;border:0}}
+.oda-footer{{margin:28px 0 0;padding:18px 0 4px;border-top:1px solid var(--rule);font-size:14px;color:var(--muted);max-width:110ch}}
+.oda-footer p{{margin:0 0 8px}}
+.oda-footer a{{color:inherit}}
+.oda-footer ul{{margin:0 0 8px;padding-left:1.2em}}
+.oda-footer .oda-nav{{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}}
+.oda-footer details{{margin:10px 0 0}}
+.oda-footer summary{{cursor:pointer}}
+.oda-text{{margin:8px 0 0;color:var(--ink)}}
+.oda-text h2,.oda-text h3{{font-size:16px;margin:12px 0 4px}}
 {THEME_BUTTON_CSS.replace("{", "{{").replace("}", "}}")}
 .pagefind-ui{{--pagefind-ui-font:Inter,system-ui,sans-serif;--pagefind-ui-primary:var(--accent);--pagefind-ui-text:var(--ink);--pagefind-ui-background:Canvas;--pagefind-ui-border:var(--rule);--pagefind-ui-tag:var(--panel);--pagefind-ui-border-radius:8px;--pagefind-ui-scale:.9}}
 """
 
 # --- Pages ----------------------------------------------------------------------------------------------------
+#
+# Every page is the Host: the same header, #oda-main (its content), #oda-stage (the frame of the artifact, empty and
+# hidden elsewhere, kept by host.js from page to page) and #oda-after (what comes after the frame), the same footer.
+# host.js swaps #oda-main and #oda-after when the reader follows a link. Every address is absolute (/...): the site
+# lives at the root of its domain, and a content moved to another address by host.js keeps its links.
 
 
-def layout(title: str, body: str, *, depth: int, head_extra: str = "", pagefind_body: bool = False) -> str:
-    root = "../" * depth
+def footer_text(lang: str) -> str:
+    if lang == "fr":
+        return ("Des tableaux de bord sur des données ouvertes, calculés dans votre navigateur par DuckDB-WASM. Chaque tableau"
+                " de bord et chaque page de source indique sa licence et son attribution.")
+    return ("Dashboards on open data, computed in your browser by DuckDB-WASM. Each dashboard and source page states its"
+            " licence and attribution.")
+
+
+def layout(title: str, body: str, *, csp: str, after: str = "", description: str = "", lang: str = "en",
+           pagefind_body: bool = False) -> str:
     pf = " data-pagefind-body" if pagefind_body else ""
+    desc = f'<meta name="description" content="{E(description)}">\n' if description else ""
     return f"""<!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="{E(lang)}" data-theme="light">
 <head>
-<meta http-equiv="Content-Security-Policy" content="{GALLERY_CSP}">
+<meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-<script src="{root}assets/theme.js"></script>
-<link rel="stylesheet" href="{root}assets/site.css">
-{head_extra}</head>
+{desc}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
+<script type="module" src="/assets/host.js"></script>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
 <body>
 <header class="site"><div class="wrap">
-<a class="home" href="{root}">Open Data Analytics</a>
-<div class="end"><nav><a href="{root}">Gallery</a><a href="{root}sources/">Sources</a><a href="{REPO_URL}">GitHub</a><a href="{BI_URL}">BI Components</a></nav>
+<a class="home" href="/">Open Data Analytics</a>
+<div class="end"><nav><a href="/">Gallery</a><a href="/sources/">Sources</a><a href="{REPO_URL}">GitHub</a><a href="{BI_URL}">BI Components</a></nav>
 {theme_button()}</div>
 </div></header>
-<main class="wrap"{pf}>
+<main class="wrap" id="oda-main"{pf}>
 {body}
 </main>
-<footer class="site"><div class="wrap">
-Dashboards on open data, written with <a href="{BI_URL}">BI Components</a> and queried in your browser by DuckDB-WASM.
-Each dashboard and source page states its licence and attribution. <a href="{REPO_URL}">Source on GitHub</a>.
+<div class="wrap" id="oda-stage" hidden></div>
+<div class="wrap" id="oda-after"{pf}>
+{after}
+</div>
+<footer class="site" id="oda-site-footer" lang="{E(lang)}"><div class="wrap">
+<p>{footer_text(lang)}</p>
+<p class="oda-legal"><a href="{UNYTICS_URL}">© {dt.date.today().year} Unytics</a><span aria-hidden="true">·</span><a href="{BI_URL}">{'Fait avec BI Components' if lang == 'fr' else 'Made with BI Components'} {BI_COMPONENTS_VERSION}</a><span aria-hidden="true">·</span><a href="{REPO_URL}">GitHub</a></p>
 </div></footer>
 </body>
 </html>
 """
 
 
-def source_chips(meta: dict, sources: dict[str, dict], root: str) -> str:
+def source_chips(meta: dict, sources: dict[str, dict]) -> str:
     return "".join(
-        f'<a class="chip" href="{root}sources/{E(sid)}/">{E(sources[sid]["title"])}</a>'
+        f'<a class="chip" href="/sources/{E(sid)}/">{E(sources[sid]["title"])}</a>'
         for sid in meta.get("sources", []) if sid in sources)
 
 
 def card(aid: str, meta: dict, sources: dict[str, dict]) -> str:
-    href = f"artifacts/{aid}/"
+    href = f"/artifacts/{aid}/"
     # Always linked: the render step writes the thumbnail into _site even when the repository has none yet.
-    img = f'<img src="artifacts/{aid}/thumbnail.png" alt="" loading="lazy" width="600" height="375">'
-    return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}">
+    img = f'<img src="/artifacts/{aid}/thumbnail.png" alt="" loading="lazy" width="600" height="375">'
+    lang = E(meta.get("lang", ""))
+    return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}">
 <a class="thumb" href="{href}" tabindex="-1" aria-hidden="true">{img}</a>
 <div class="body">
-<span class="lang">{E(meta.get('lang', ''))}</span>
-<h3><a href="{href}" hreflang="{E(meta.get('lang', ''))}">{E(meta['title'])}</a></h3>
+<span class="lang">{lang}</span>
+<h3><a href="{href}" hreflang="{lang}">{E(meta['title'])}</a></h3>
 <p>{E(meta['description'])}</p>
-<div class="chips">{source_chips(meta, sources, '')}</div>
+<div class="chips">{source_chips(meta, sources)}</div>
 </div>
 </article>"""
 
 
-def home_page(artifacts: dict[str, dict], sources: dict[str, dict], out: Path) -> str:
+def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     order = sorted(artifacts, key=lambda a: (str(artifacts[a].get("created")), a), reverse=True)
-    cards = "\n".join(card(a, artifacts[a], sources)
-                      for a in order)
+    cards = "\n".join(card(a, artifacts[a], sources) for a in order)
     body = f"""<h1>Open Data Analytics</h1>
 <p class="lede">A gallery of dashboards on public data: fuel prices, electricity, earthquakes, road safety,
-housing, energy and climate. Each one is a static page written with <a href="{BI_URL}">BI Components</a>;
+housing, energy and climate. Each one is written with <a href="{BI_URL}">BI Components</a>;
 your browser downloads the data and computes every figure with DuckDB-WASM.</p>
 <div class="search" id="search"></div>
 <h2>All dashboards</h2>
 <div class="grid">
 {cards}
 </div>
-<p>{len(artifacts)} dashboards on {len(sources)} <a href="sources/">sources</a>.
+<p>{len(artifacts)} dashboards on {len(sources)} <a href="/sources/">sources</a>.
 Want to add one? See <a href="{REPO_URL}#add-an-artifact">how to contribute</a>.</p>"""
-    head = """<link rel="stylesheet" href="pagefind/pagefind-ui.css">
-<script src="pagefind/pagefind-ui.js" defer></script>
-<script src="assets/search.js" defer></script>
-"""
-    return layout("Open Data Analytics: dashboards on open data", body, depth=0, head_extra=head)
+    return layout("Open Data Analytics: dashboards on open data", body, csp=csp,
+                  description="Dashboards on open data, computed in your browser with DuckDB-WASM.")
 
 
-SEARCH_JS = """window.addEventListener('DOMContentLoaded', () => {
-  if (!window.PagefindUI) return;
-  new PagefindUI({ element: '#search', showSubResults: false, showImages: true, resetStyles: false,
-    translations: { placeholder: 'Search dashboards and sources' } });
-});
-"""
-
-
-def sources_index(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
+def sources_index(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     rows = []
     for sid, s in sources.items():
         users = sum(1 for m in artifacts.values() if sid in m.get("sources", []))
-        rows.append(f'<tr><td><a href="{E(sid)}/">{E(s["title"])}</a></td><td>{E(s["publisher"])}</td>'
+        rows.append(f'<tr><td><a href="/sources/{E(sid)}/">{E(s["title"])}</a></td><td>{E(s["publisher"])}</td>'
                     f'<td>{E(s["licence"])}</td><td>{E(s["update_frequency"])}</td><td>{users}</td></tr>')
     body = f"""<h1>Sources</h1>
 <p class="lede">The catalog of open datasets the dashboards read. Each source is a YAML file in
@@ -297,21 +319,17 @@ def sources_index(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
 Parquet files in <a href="{REPO_URL}/tree/main/data">data/</a>.</p>
 <table><thead><tr><th>Source</th><th>Publisher</th><th>Licence</th><th>Updated</th><th>Dashboards</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table>"""
-    return layout("Sources: Open Data Analytics", body, depth=1)
+    return layout("Sources: Open Data Analytics", body, csp=csp)
 
 
-def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str, dict], out: Path) -> str:
+def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
     users = [a for a, m in artifacts.items() if sid in m.get("sources", [])]
-    cards = "\n".join(card(a, artifacts[a], sources)
-                      .replace('href="artifacts/', 'href="../../artifacts/')
-                      .replace('src="artifacts/', 'src="../../artifacts/')
-                      .replace('href="sources/', 'href="../../sources/')
-                      for a in users)
+    cards = "\n".join(card(a, artifacts[a], sources) for a in users)
     cols = "".join(f"<tr><td><code>{E(str(c['name']))}</code></td><td>{E(str(c['type']))}</td>"
                    f"<td>{E(str(c['description']))}</td></tr>" for c in s.get("columns", []))
     mirror = ""
     if s.get("mirror"):
-        mirror = (f'<dt>Mirror</dt><dd><a href="../../{E(s["mirror"])}">{E(s["mirror"])}</a> '
+        mirror = (f'<dt>Mirror</dt><dd><a href="/{E(s["mirror"])}">{E(s["mirror"])}</a> '
                   f'(Parquet, refreshed {E(str(s.get("mirror_refreshed", "")))})</dd>')
     sql = (f"<h2>How the mirror is made</h2><pre><code>{E(s['mirror_sql'].strip())}</code></pre>"
            if s.get("mirror_sql") else "")
@@ -333,54 +351,138 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
 <h2>Key columns</h2>
 <table><thead><tr><th>Column</th><th>Type</th><th>Description</th></tr></thead><tbody>{cols}</tbody></table>
 {sql}{notes}"""
-    return layout(f"{s['title']}: Open Data Analytics", body, depth=2, pagefind_body=True)
+    return layout(f"{s['title']}: Open Data Analytics", body, csp=csp, description=s["description"][:300],
+                  pagefind_body=True)
 
 
-def artifact_footer(aid: str, meta: dict, sources: dict[str, dict]) -> str:
-    items = []
-    for sid in meta.get("sources", []):
-        s = sources[sid]
-        items.append(
-            f'<li><a href="../../sources/{E(sid)}/" data-pagefind-filter="source">{E(s["title"])}</a>: '
-            f'{E(s["attribution"])} (<a href="{E(s["licence_url"])}">licence</a>)</li>')
-    fr = meta.get("lang") == "fr"
-    t = {
-        "about": "À propos" if fr else "About",
-        "sources": "Sources" if fr else "Sources",
+# --- Artifacts --------------------------------------------------------------------------------------------------
+
+
+class _Text(HTMLParser):
+    """The text of a fragment, for the page of the artifact (search engines, Pagefind, screen readers): its headings,
+    paragraphs and list items, and the titles of its components; never its styles, scripts or SQL."""
+
+    SKIP = {"style", "script", "source-table", "source-view", "template"}
+    BLOCKS = {"h1": "h2", "h2": "h3", "h3": "h3", "h4": "h3", "p": "p", "li": "p", "figcaption": "p", "summary": "p"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[tuple[str, str]] = []
+        self.skip = 0
+        self.block: str | None = None
+        self.text = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skip += 1
+        elif self.skip:
+            return
+        elif tag in self.BLOCKS and self.block is None:
+            self.block, self.text = self.BLOCKS[tag], ""
+        elif "-" in tag and self.block is None:
+            title = dict(attrs).get("title") or dict(attrs).get("label")
+            if title:
+                self.parts.append(("li", title))
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1)
+        elif self.block and self.BLOCKS.get(tag) == self.block:
+            text = " ".join(self.text.split())
+            if text:
+                self.parts.append((self.block, text))
+            self.block = None
+
+    def handle_data(self, data):
+        if self.block and not self.skip:
+            self.text += data
+
+
+def fragment_text(html_text: str) -> str:
+    parser = _Text()
+    parser.feed(html_text)
+    parser.close()
+    out, items = [], []
+    for tag, text in parser.parts:
+        if tag == "li":
+            items.append(f"<li>{E(text)}</li>")
+            continue
+        if items:
+            out.append(f"<ul>{''.join(items)}</ul>")
+            items = []
+        out.append(f"<{tag}>{E(text)}</{tag}>")
+    if items:
+        out.append(f"<ul>{''.join(items)}</ul>")
+    return "\n".join(out)
+
+
+def labels(lang: str) -> dict[str, str]:
+    fr = lang == "fr"
+    return {
         "gallery": "Toutes les analyses" if fr else "All dashboards",
+        "about": "À propos" if fr else "About",
+        "sources": "Sources",
+        "download": "Télécharger le HTML" if fr else "Download the HTML",
         "code": "Code de la page" if fr else "Page source",
-        "built": "Fait avec" if fr else "Built with",
+        "text": "Version texte" if fr else "Text version",
+        "noscript": ("Ce tableau de bord a besoin de JavaScript : téléchargez le HTML ci-dessous, ou lisez sa version texte."
+                     if fr else "This dashboard needs JavaScript: download its HTML below, or read its text version."),
     }
-    return f"""<footer class="oda-footer" lang="{E(meta.get('lang', 'en'))}">
+
+
+def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src: Path = ARTIFACTS_DIR) -> str:
+    """The page of an artifact: the Host shows the fragment in its frame (#oda-stage); around it, what a page of its
+    own must say (title, description, sources with their licences and attributions) and the text of the fragment."""
+    lang = meta.get("lang", "en")
+    t = labels(lang)
+    fragment = (src / aid / "dashboard.html").read_text(encoding="utf-8")
+    items = "".join(
+        f'<li><a href="/sources/{E(sid)}/" data-pagefind-filter="source">{E(sources[sid]["title"])}</a>: '
+        f'{E(sources[sid]["attribution"])} (<a href="{E(sources[sid]["licence_url"])}">licence</a>)</li>'
+        for sid in meta.get("sources", []))
+    body = f"""<div class="oda-crumbs"><a href="/">{t['gallery']}</a><span aria-hidden="true">›</span><h1>{E(meta['title'])}</h1></div>
+<div data-oda-artifact="{E(aid)}" data-lang="{E(lang)}" data-title="{E(meta['title'])}" hidden></div>
+<noscript><p>{t['noscript']}</p></noscript>
+<span hidden data-pagefind-filter="type">Dashboard</span>
+<span hidden data-pagefind-meta="image">/artifacts/{E(aid)}/thumbnail.png</span>"""
+    after = f"""<footer class="oda-footer" lang="{E(lang)}">
 <p><strong>{t['about']}.</strong> <span data-pagefind-meta="description">{E(meta['description'])}</span></p>
 <p><strong>{t['sources']}</strong></p>
-<ul>{''.join(items)}</ul>
-<p class="oda-nav"><a href="../../">{t['gallery']}</a><a href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a><span>{t['built']} <a href="{BI_URL}">BI Components</a> {BI_COMPONENTS_VERSION}</span>{theme_button(meta.get('lang', 'en'))}</p>
-<span hidden data-pagefind-filter="type">Dashboard</span>
-<span hidden data-pagefind-meta="image">/artifacts/{E(aid)}/thumbnail.png</span>
-<span hidden data-pagefind-meta="title">{E(meta['title'])}</span>
-</footer>
+<ul>{items}</ul>
+<p class="oda-nav"><a href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html" data-oda-download>{t['download']}</a><a href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
+<details><summary>{t['text']}</summary><div class="oda-text">
+{fragment_text(fragment)}
+</div></details>
+</footer>"""
+    return layout(f"{meta['title']}: Open Data Analytics", body, csp=csp, after=after, description=meta["description"],
+                  lang=lang, pagefind_body=True)
+
+
+def download_page(aid: str, meta: dict, sources: dict[str, dict], src: Path = ARTIFACTS_DIR) -> str:
+    """The artifact as a whole page of its own, to download: bi-components.js (deferred) and the fragment, whose mirrors
+    are read from the site (absolute addresses: the file works anywhere, opened from disk too), then the
+    attributions the licences ask for."""
+    lang = meta.get("lang", "en")
+    t = labels(lang)
+    fragment = (src / aid / "dashboard.html").read_text(encoding="utf-8")
+    fragment = fragment.replace('"../../data/', f'"{SITE_URL}/data/')
+    credits = "; ".join(f'{E(sources[sid]["attribution"])} (<a href="{E(sources[sid]["licence_url"])}">{E(sources[sid]["licence"])}</a>)'
+                        for sid in meta.get("sources", []))
+    return f"""<!DOCTYPE html>
+<html lang="{E(lang)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{E(meta['title'])}</title>
+<meta name="description" content="{E(meta['description'])}">
+<script src="{BI_COMPONENTS_SCRIPT}" defer></script>
+</head>
+<body>
+{fragment.strip()}
+<p style="font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent)">{t['sources']}{' :' if lang == 'fr' else ':'} {credits}. <a href="{SITE_URL}/artifacts/{E(aid)}/">{SITE_URL}/artifacts/{E(aid)}/</a></p>
+</body>
+</html>
 """
-
-
-def build_artifact(aid: str, meta: dict, sources: dict[str, dict]) -> str:
-    """The artifact as written, with the CSP first in <head> and the attribution footer at the end of <body>."""
-    page = (ARTIFACTS_DIR / aid / "index.html").read_text(encoding="utf-8")
-    csp = f'<meta http-equiv="Content-Security-Policy" content="{artifact_csp(meta, sources, page)}">'
-    page, n = re.subn(r"<head>", "<head>\n" + csp + '\n<script src="../../assets/theme.js"></script>', page, count=1, flags=re.I)
-    if n != 1:
-        raise SystemExit(f"artifacts/{aid}/index.html has no <head>")
-    page, n = re.subn(r"<html\b", '<html data-theme="light"', page, count=1, flags=re.I)
-    if n != 1:
-        raise SystemExit(f"artifacts/{aid}/index.html has no <html>")
-    page = re.sub(r"</head>", f"<style>{FOOTER_CSS}</style>\n</head>", page, count=1, flags=re.I)
-    page, n = re.subn(r"<body([^>]*)>", r"<body\1 data-pagefind-body>", page, count=1, flags=re.I)
-    if n != 1:
-        raise SystemExit(f"artifacts/{aid}/index.html has no <body>")
-    idx = page.lower().rfind("</body>")
-    if idx < 0:
-        raise SystemExit(f"artifacts/{aid}/index.html has no </body>")
-    return page[:idx] + artifact_footer(aid, meta, sources) + page[idx:]
 
 
 def catalog_json(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
@@ -389,10 +491,16 @@ def catalog_json(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
     return json.dumps({
         "site": SITE_URL,
         "bi_components": BI_COMPONENTS_VERSION,
-        "artifacts": [{**plain(m), "url": f"{SITE_URL}/artifacts/{a}/"} for a, m in artifacts.items()],
+        "artifacts": [{**plain(m), "url": f"{SITE_URL}/artifacts/{a}/",
+                       "dashboard_url": f"{SITE_URL}/artifacts/{a}/dashboard.html",
+                       "download_url": f"{SITE_URL}/artifacts/{a}/{a}.html"} for a, m in artifacts.items()],
         "sources": [{"id": sid, **plain(s), "mirror_url": f"{SITE_URL}/{s['mirror']}" if s.get("mirror") else None}
                     for sid, s in sources.items()],
     }, ensure_ascii=False, indent=1)
+
+
+def host_js() -> str:
+    return (ROOT / "scripts" / "host.js").read_text(encoding="utf-8").replace("__BI_COMPONENTS_HOST__", BI_COMPONENTS_HOST)
 
 
 def write(path: Path, text: str) -> None:
@@ -400,30 +508,34 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def build(out: Path) -> None:
+def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
+    """The site, from the artifacts of `src` (artifacts/; the tests build fixtures of their own)."""
     sources = load_sources()
-    artifacts = load_artifacts()
+    artifacts = load_artifacts(src)
+    csp = site_csp(sources)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
     if DATA_DIR.exists():
         shutil.copytree(DATA_DIR, out / "data")
     write(out / "assets" / "site.css", SITE_CSS)
-    write(out / "assets" / "search.js", SEARCH_JS)
     write(out / "assets" / "theme.js", THEME_JS)
+    write(out / "assets" / "host.js", host_js())
     for aid, meta in artifacts.items():
-        write(out / "artifacts" / aid / "index.html", build_artifact(aid, meta, sources))
-        thumb = ARTIFACTS_DIR / aid / "thumbnail.png"
+        folder = out / "artifacts" / aid
+        write(folder / "index.html", artifact_page(aid, meta, sources, csp, src))
+        shutil.copyfile(src / aid / "dashboard.html", folder / "dashboard.html")
+        write(folder / f"{aid}.html", download_page(aid, meta, sources, src))
+        thumb = src / aid / "thumbnail.png"
         if thumb.exists():
-            shutil.copyfile(thumb, out / "artifacts" / aid / "thumbnail.png")
+            shutil.copyfile(thumb, folder / "thumbnail.png")
     for sid, s in sources.items():
-        write(out / "sources" / sid / "index.html", source_page(sid, s, artifacts, sources, out))
-    write(out / "sources" / "index.html", sources_index(artifacts, sources))
-    write(out / "index.html", home_page(artifacts, sources, out))
+        write(out / "sources" / sid / "index.html", source_page(sid, s, artifacts, sources, csp))
+    write(out / "sources" / "index.html", sources_index(artifacts, sources, csp))
+    write(out / "index.html", home_page(artifacts, sources, csp))
     write(out / "404.html", layout("Not found: Open Data Analytics",
                                    '<h1>Not found</h1><p class="lede">This page does not exist. '
-                                   'Back to the <a href="/">gallery</a>.</p>', depth=0)
-          .replace('href="assets/', 'href="/assets/'))
+                                   'Back to the <a href="/">gallery</a>.</p>', csp=csp))
     write(out / "catalog.json", catalog_json(artifacts, sources))
     print(f"built {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: "
           f"{len(artifacts)} artifacts, {len(sources)} sources")
@@ -432,7 +544,9 @@ def build(out: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path, default=ROOT / "_site")
-    build(parser.parse_args().out.resolve())
+    parser.add_argument("--artifacts", type=Path, default=ARTIFACTS_DIR, help="the folder of the artifacts (tests: fixtures)")
+    options = parser.parse_args()
+    build(options.out.resolve(), options.artifacts.resolve())
     return 0
 
 

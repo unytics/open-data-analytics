@@ -1,17 +1,8 @@
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prix des carburants : route ou autoroute</title>
-<script src="https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js" defer></script>
 <style>
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-</head>
-<body>
-<h1>Sur l'autoroute, le gazole coûte <inline-value table="stations" measure="100 * (avg(gazole) filter (where reseau = 'Autoroute') - avg(gazole) filter (where reseau = 'Route'))" format="dec"></inline-value> centimes de plus par litre</h1>
+<h1>Sur l'autoroute, le gazole coûte <inline-value table="stations" measure="100 * (avg(case when reseau = 'Autoroute' then gazole end) - avg(case when reseau = 'Route' then gazole end))" format="dec"></inline-value> centimes de plus par litre</h1>
 <p class="lede">Prix déclarés par les stations-service françaises, flux instantané. Quel écart entre le réseau routier et les autoroutes, et entre les régions ?</p>
 <p class="note">Données en direct : le fichier est relu à chaque visite. Les prix non mis à jour depuis 30 jours sont exclus. Prix en euros par litre.</p>
 
@@ -19,6 +10,8 @@
   url="https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/parquet"
   columns="id, ville, departement, region, case when pop = 'A' then 'Autoroute' else 'Route' end as reseau, case when epoch(gazole_maj) > epoch(now()) - 2592000 then gazole_prix end as gazole, case when epoch(e10_maj) > epoch(now()) - 2592000 then e10_prix end as e10, case when epoch(sp98_maj) > epoch(now()) - 2592000 then sp98_prix end as sp98">
 </source-table>
+<source-view name="regions">select * from stations where region is not null</source-view>
+<source-view name="departements">select * from stations where departement is not null</source-view>
 
 <value-filter dimension="region" table="stations" label="Région" searchable></value-filter>
 <value-filter dimension="reseau" type="segmented" choices="Route, Autoroute" label="Réseau"></value-filter>
@@ -26,13 +19,11 @@
 <bi-row>
   <score-card title="Gazole, prix moyen" table="stations" measure="avg(gazole)" format="eur"></score-card>
   <score-card title="SP95-E10, prix moyen" table="stations" measure="avg(e10)" format="eur"></score-card>
-  <score-card title="Surcoût autoroute, gazole (centimes/L)" table="stations" measure="100 * (avg(gazole) filter (where reseau = 'Autoroute') - avg(gazole) filter (where reseau = 'Route'))" format="dec"></score-card>
+  <score-card title="Surcoût autoroute, gazole (centimes/L)" table="stations" measure="100 * (avg(case when reseau = 'Autoroute' then gazole end) - avg(case when reseau = 'Route' then gazole end))" format="dec"></score-card>
   <score-card title="Stations" table="stations" measure="count(*)" format="int"></score-card>
 </bi-row>
 <bi-row>
-  <bar-chart title="Gazole par région (€/L)" table="stations" measure="avg(gazole) as Gazole" by="region" where="region is not null" horizontal sort-by="Gazole desc" format="dec"></bar-chart>
+  <bar-chart title="Gazole par région (€/L)" table="regions" measure="avg(gazole) as Gazole" by="region" horizontal sort-by="Gazole desc" format="dec"></bar-chart>
   <bar-chart title="Route ou autoroute (€/L)" table="stations" measure="avg(gazole) as Gazole, avg(e10) as E10, avg(sp98) as SP98" by="reseau" format="dec"></bar-chart>
 </bi-row>
-<data-table title="Départements" table="stations" by="departement" where="departement is not null" measure="count(*) as Stations, avg(gazole) as Gazole, avg(e10) as E10" format="Stations:int, Gazole:dec:heatmap, E10:dec:heatmap" sort-by="Gazole desc" limit="110" max-height="380px" search></data-table>
-</body>
-</html>
+<data-table title="Départements" table="departements" by="departement" measure="count(*) as Stations, avg(gazole) as Gazole, avg(e10) as E10" format="Stations:int, Gazole:dec:heatmap, E10:dec:heatmap" sort-by="Gazole desc" limit="110" max-height="380px" search></data-table>

@@ -1,9 +1,12 @@
 """From the HTML of a Claude artifact to the files of the gallery.
 
-A Claude artifact and a page of the gallery are the same HTML. In Claude it has no source tag: BI Components sees
+A Claude artifact is a whole page: its script line of BI Components, no source tag. In Claude, BI Components sees
 `window.claude` and asks the `run_queries` tool of this connector, which reads the tables of the catalog. In the
-gallery, DuckDB-WASM reads the files in the browser: `gallery_html` adds one `<source-table>` per source at the
-start of <body>, named by its table, reading the mirror of the source when it has one, else its original file:
+gallery, an artifact is a fragment, artifacts/<id>/dashboard.html: the Host of the site shows it in a sandboxed frame
+(it loads BI Components itself) and DuckDB-WASM reads the files in the Host. `gallery_fragment` keeps the content of
+<body>, the <style> and inline scripts of <head>, drops the script files and the rest of <head>, and adds one
+`<source-table>` per source, named by its table, reading the mirror of the source when it has one, else its original
+file:
 
     <source-table name="owid_co2" url="../../data/owid-co2.parquet" format="parquet"></source-table>
 
@@ -70,13 +73,32 @@ def source_table(sid: str, source: dict) -> str:
             f'format="{html_lib.escape(fmt, quote=True)}"></source-table>')
 
 
-def gallery_html(html: str, sources: dict[str, dict], sids: list[str]) -> str:
-    """The page of the gallery: the same HTML, with the <source-table> of each source after <body>."""
-    block = "\n".join(source_table(sid, sources[sid]) for sid in sids)
-    match = re.search(r"<body\b[^>]*>", html, re.I)
-    if not match:
+_HEAD_KEPT = re.compile(r"<style\b[^>]*>.*?</style\s*>|<script\b(?![^>]*\bsrc\s*=)[^>]*>.*?</script\s*>", re.I | re.S)
+_SCRIPT_FILE = re.compile(r"<script\b[^>]*\bsrc\s*=[^>]*>\s*</script\s*>", re.I | re.S)
+
+
+def fragment(html: str) -> str:
+    """The fragment of a whole page: the <style> and inline scripts of <head>, then the content of <body> without its
+    script files (the gallery loads BI Components itself)."""
+    head = re.search(r"<head\b[^>]*>(.*?)</head\s*>", html, re.I | re.S)
+    body = re.search(r"<body\b[^>]*>(.*?)(?:</body\s*>|\Z)", html, re.I | re.S)
+    if not body:
         raise ValueError("The page needs a <body>: write a whole HTML document (<!DOCTYPE html>, <html lang>, <head>, <body>).")
-    return f"{html[:match.end()]}\n{block}{html[match.end():]}"
+    kept = [m.group(0).strip() for m in _HEAD_KEPT.finditer(head.group(1))] if head else []
+    content = _SCRIPT_FILE.sub("", body.group(1)).strip()
+    return "\n".join([*kept, content]) + "\n"
+
+
+def gallery_fragment(html: str, sources: dict[str, dict], sids: list[str]) -> str:
+    """artifacts/<id>/dashboard.html: the fragment of the page, with the <source-table> of each source first in it
+    (after the <style> and scripts of <head>)."""
+    block = "\n".join(source_table(sid, sources[sid]) for sid in sids)
+    head = re.search(r"<head\b[^>]*>(.*?)</head\s*>", html, re.I | re.S)
+    kept = [m.group(0).strip() for m in _HEAD_KEPT.finditer(head.group(1))] if head else []
+    out = fragment(html)
+    prefix = "\n".join(kept)
+    rest = out[len(prefix):].lstrip("\n") if prefix and out.startswith(prefix) else out
+    return "\n".join([*([prefix] if prefix else []), block, rest])
 
 
 def slug(title: str) -> str:

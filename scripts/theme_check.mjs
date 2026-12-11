@@ -1,8 +1,9 @@
 // Light and dark: every page of the site is light by default, for everyone, whatever the browser prefers
-// (<html data-theme="light">, written by the build), and the button [data-oda-theme-toggle] switches the whole page,
-// its components included, to dark; theme.js keeps the choice for the other pages. Used by render.mjs (each
-// artifact) and check_site.mjs (the gallery and a source page), in a browser that prefers dark: the page must first
-// be light, its background and its first card both; after a click on the button, both dark.
+// (<html data-theme="light">, written by the build), and the button [data-oda-theme-toggle] of the header switches the
+// page to dark; theme.js keeps the choice for the other pages, and the Host gives it to the frame of the artifact
+// (setState({ theme })). Used by render.mjs (each artifact) and check_site.mjs (the gallery and a source page), in a
+// browser that prefers dark: the page must first be light, its background and its first card (in the frame of the
+// artifact, when there is one) both; after a click on the button, both dark.
 
 // The backgrounds of the page and of its first card (`cards`: a score-card, a chart, a table...), each 'light' or
 // 'dark'. Any CSS colour (color-mix(), oklab()...) is resolved by painting it on a canvas; a transparent body shows
@@ -24,6 +25,29 @@ export const THEME_CHECK = (cards) => {
   };
 };
 
+// The frame of embedDashboard that holds the artifact (the Host writes two nested frames: the inner one is marked
+// <meta name="bi-components" content="embedded">), or null
+export async function dashboardFrame(page) {
+  for (const frame of page.frames()) {
+    if (frame === page.mainFrame()) continue;
+    try {
+      if (await frame.evaluate(() => Boolean(document.querySelector('meta[name="bi-components"][content="embedded"]')))) return frame;
+    } catch { /* a frame being replaced */ }
+  }
+  return null;
+}
+
+// The page, and the components of the frame of the artifact when there is one
+export async function seeTheme(page, cards) {
+  const seen = await page.evaluate(THEME_CHECK, cards);
+  const frame = cards ? null : await dashboardFrame(page);
+  if (frame) {
+    const inner = await frame.evaluate(THEME_CHECK, undefined);
+    seen.card = inner.card;
+  }
+  return seen;
+}
+
 export function themeProblems(seen, expected, where = '') {
   const problems = [];
   const at = where ? `${where}: ` : '';
@@ -34,11 +58,11 @@ export function themeProblems(seen, expected, where = '') {
 
 // In a page of a browser that prefers dark: light first, then dark after a click on the switch.
 export async function checkThemeSwitch(page, cards, where = '') {
-  const problems = themeProblems(await page.evaluate(THEME_CHECK, cards), 'light', `${where} (browser in dark mode, before the switch)`);
+  const problems = themeProblems(await seeTheme(page, cards), 'light', `${where} (browser in dark mode, before the switch)`);
   const toggle = page.locator('[data-oda-theme-toggle]').first();
   if (!(await toggle.count())) return [...problems, `${where}: no light/dark button`];
   await toggle.click();
-  await page.waitForTimeout(300);
-  problems.push(...themeProblems(await page.evaluate(THEME_CHECK, cards), 'dark', `${where} (after the switch)`));
+  await page.waitForTimeout(600);
+  problems.push(...themeProblems(await seeTheme(page, cards), 'dark', `${where} (after the switch)`));
   return problems;
 }

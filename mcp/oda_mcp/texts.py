@@ -35,8 +35,10 @@ How to work:
 
 RULES = """## A dashboard of the gallery: the page
 
-The same HTML is a Claude artifact now and a page of the gallery once published: write a whole document, in the
-language of its data's audience (French public data in French, international data in English):
+Write a whole document, in the language of its data's audience (French public data in French, international data in
+English). It is a Claude artifact now; once published, the gallery keeps the content of its <body> with its <style>
+and inline scripts (artifacts/<id>/dashboard.html), adds the <source-table> of each source, and shows it in a sandboxed
+frame of BI Components (no network, no access to the page of the site), with the library of the gallery:
 
 <!DOCTYPE html>
 <html lang="en">
@@ -45,7 +47,7 @@ language of its data's audience (French public data in French, international dat
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>A title that says what the page shows</title>
 <script src="{script}" defer></script>
-<style>body{{margin:0;padding:24px clamp(16px,4vw,48px)}} .note{{color:color-mix(in srgb,CanvasText 65%,transparent)}}</style>
+<style>.note{{color:color-mix(in srgb,CanvasText 65%,transparent)}}</style>
 </head>
 <body>
 <h1>The finding, as a sentence</h1>
@@ -58,9 +60,9 @@ language of its data's audience (French public data in French, international dat
 </body>
 </html>
 
-Rules (checked by save_artifact and by the CI of the gallery):
-- Exactly this one script, {script} (it adds the stylesheet and the font Inter itself); no other script, no inline script, no on*
-  attribute, no javascript: URL; no iframe, img, svg, form, input, button, canvas, object, embed, template.
+Rules (checked by save_artifact and by the CI of the gallery, which renders the page and fails on any error):
+- This one script file, {script} (it adds the stylesheet and the font Inter itself). Inline scripts and any HTML are
+  allowed: in the gallery they run in the sandboxed frame, with no network (fetch fails) and no access to the page.
 - No source tag: no <source-table>, <source-api>, <source-cube>, <source-supabase>. A component reads a table of
   the catalog by its table name, table="owid_co2", or a <source-view> of the page (one SELECT on catalog tables,
   for joins, computed columns, filters). save_artifact adds the gallery's own <source-table> elements.
@@ -68,12 +70,12 @@ Rules (checked by save_artifact and by the CI of the gallery):
   any_value first last round floor ceil abs sign sqrt power ln log greatest least coalesce nullif date_trunc
   date_part strftime year month day week quarter hour minute dayofweek lower upper trim length concat substr
   replace left right, with cast, case when, extract. A condition goes in case when:
-  max(case when year = 2025 then co2 end); no filter (where ...), no where= attribute. Anything else (make_date,
-  joins, windows, regexp, computed columns) goes in a <source-view>, which may use any DuckDB function.
-- Sizes with a unit (height="260px"). CSS without url() or @import. Plain HTML for text: h1-h4, p, ul, table...
-- Light or dark is the reader's choice (a button of the gallery): no color, background or font-family on html,
-  body or :root, no data-theme attribute. Text colors relative to the theme: CanvasText, color-mix(in srgb,
-  CanvasText 65%, transparent), var(--bic-...). Typography (sizes, margins, max-width) is free.
+  max(case when year = 2025 then co2 end); no filter (where ...), no where= attribute, no sub-query. Anything else
+  (make_date, joins, windows, regexp, computed columns, a subset of rows) goes in a <source-view>, which may use any
+  DuckDB function.
+- Sizes with a unit (height="260px").
+- Light or dark is the reader's choice (a button of the gallery): no color or background on html, body or :root.
+  Text colors relative to the theme: CanvasText, color-mix(in srgb, CanvasText 65%, transparent), var(--bic-...).
 - Declare the capability of the artifact {{"mcp": {{"servers": [{{"server": "NAME", "tools": ["run_queries"]}}]}}}},
   NAME being this connector as named in Claude ({connector} by default).
 - Dates: a column of type DATE or TIMESTAMP for time="month" and <period-filter> (date-column="..."), and the

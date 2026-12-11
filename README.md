@@ -2,10 +2,11 @@
 
 A gallery of dashboards on open data, published at **https://opendata.unytics.io**.
 
-Each dashboard is one static HTML page written with [BI Components](https://unytics.io/bi-components/)
-([GitHub](https://github.com/unytics/bi-components)): HTML tags such as `<bar-chart>` or `<score-card>`, a
-`<source-table>` pointing at a public file, and nothing else. The visitor's browser downloads the data and
-computes every figure with DuckDB-WASM; the gallery has no server and no database. Git is the only database:
+Each dashboard is an HTML fragment written with [BI Components](https://unytics.io/bi-components/)
+([GitHub](https://github.com/unytics/bi-components)): HTML tags such as `<bar-chart>` or `<score-card>` and a
+`<source-table>` pointing at a public file. The site is one Host page that shows each dashboard in a sandboxed frame;
+the visitor's browser downloads the data and computes every figure with DuckDB-WASM; the gallery has no server and no
+database. Git is the only database:
 the catalog of sources, the dashboards and the small Parquet mirrors all live in this repository.
 
 An MCP server, **https://opendata.unytics.io/mcp**, lets Claude (or any MCP client) search the catalog, analyse
@@ -15,21 +16,25 @@ open data with DuckDB, draw a live dashboard in the conversation, and propose it
 ## Structure
 
 ```
-artifacts/<id>/index.html      the dashboard: HTML + BI Components tags
+artifacts/<id>/dashboard.html  the dashboard, a fragment: HTML, BI Components tags, <source-table>, inline style/script
 artifacts/<id>/meta.yaml       id, title, description, lang, sources, created, tags
 artifacts/<id>/thumbnail.png   600x375 capture (made by scripts/render.mjs)
 sources/<id>.yaml              one open dataset: publisher, licence, attribution, URL, columns, mirror
 data/<source-id>.parquet       small mirror of a source, only when browsers cannot read the original
 scripts/catalog.py             the catalog, and BI_COMPONENTS_VERSION: the one version of BI Components
-scripts/validate.py            schema of meta.yaml and sources, HTML allowlist of the artifacts (check_artifact,
-                               shared with the MCP server)
-scripts/build_site.py          builds _site/: gallery, source pages, artifacts with their CSP, footer and theme
-scripts/render.mjs             renders each artifact in Chromium, fails on any error, captures thumbnails
-scripts/check_site.mjs         smoke test of the built gallery, search, source pages and light/dark switch
+scripts/validate.py            schema of meta.yaml and sources, shape, size and data of the fragments
+                               (check_artifact, shared with the MCP server)
+scripts/build_site.py          builds _site/: the Host on every page, gallery, source pages, artifact pages,
+                               pages to download, CSP, theme, footer
+scripts/host.js                the Host: embedDashboard + createDuckDBEngine, navigation without reload, theme
+scripts/render.mjs             renders each artifact in its frame, fails on any error (frame, Host, console),
+                               captures thumbnails, writes a summary of the failures to $GITHUB_STEP_SUMMARY
+scripts/check_site.mjs         smoke test: gallery, search, source pages, navigation without reload, light/dark
 scripts/theme_check.mjs        the light/dark checks of render.mjs and check_site.mjs
 scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB (run by hand)
 scripts/bump_bi_components.py  moves the gallery to another version of BI Components, in one command
-tests/                         pytest: allowlist, schemas, build; worker.test.mjs: routing of the Worker
+tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
+                               render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
 cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp
 prompts/daily-artifact.md      the prompt of a daily task that proposes one new dashboard
@@ -42,7 +47,8 @@ prompts/daily-artifact.md      the prompt of a daily task that proposes one new 
 The gallery, the catalog of sources and the documentation are in English. A dashboard is written in the
 language of the audience of its data: French public data (fuel prices, éCO2mix, road accidents, DVF) in
 French, international data (USGS, Eurostat, Our World in Data) in English. `meta.yaml` declares it in `lang`
-(`en` or `fr`), and `<html lang>` must match; the gallery shows it on each card.
+(`en` or `fr`): the page of the dashboard, its frame (numbers, dates) and its page to download use it; the gallery
+shows it on each card.
 
 ### Mirrors
 
@@ -52,28 +58,53 @@ when that is impossible: `data/<source-id>.parquet`, produced by `mirror_sql` fr
 (a few hundred KB, 5 MB at most) by keeping only useful columns and rows. Today there are two: DVF (no CORS
 header, gzipped) and Our World in Data CO₂ (34 MB of CSV, 0.7 MB mirrored). The site serves them from its own
 origin (GitHub Pages sends `Access-Control-Allow-Origin: *`); a page addresses one as
-`../../data/<source-id>.parquet`.
+`../../data/<source-id>.parquet` (relative to `/artifacts/<id>/`; the page to download reads
+`https://opendata.unytics.io/data/<source-id>.parquet`).
 
 To keep the Git history small, mirrors are refreshed by hand only (`python scripts/refresh_mirrors.py`,
 which rewrites a file only when its rows changed) and no workflow commits data. Hosting the mirrors outside
 Git, in an object storage bucket (Cloudflare R2) with scheduled refreshes, will come later.
 
+### The Host
+
+Every page of the site (gallery, sources, dashboards) loads the same Host, `assets/host.js` (from `scripts/host.js`):
+
+- **A sandboxed frame per dashboard.** The Host fetches `/artifacts/<id>/dashboard.html` and shows it with
+  `embedDashboard` of BI Components: an `<iframe sandbox="allow-scripts">` with an opaque origin and its own policy
+  (`connect-src 'none'`). Scripts of the dashboard run there, with no network and no access to the page. The
+  `<source-table>` and `<source-view>` never reach the frame: `createDuckDBEngine` loads them in the Host with
+  DuckDB-WASM and answers the queries of the frame, refusing anything but safe SQL on the tables of that dashboard
+  (`validateTableSpec`).
+- **Navigation without reload.** A click on a link of the site fetches the next page and swaps its content
+  (`history.pushState`). DuckDB-WASM starts once, a table already loaded with the same file is kept (least recently
+  used dropped past 256 MB), and the next dashboard is loaded in the same frame (`dashboard.load`). On the gallery,
+  the engine starts early, and pointing at a card loads the tables of its dashboard. Every page still exists as a file:
+  `/artifacts/<id>/` holds the title, description, sources and attributions, the text of the dashboard (a "Text
+  version" block, for search engines, Pagefind and screen readers) and a "Download the HTML" link.
+- **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
+  `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
+- **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
+  the page (link to unytics.io/bi-components), and the GitHub repository.
+- **Audience**: Plausible (`data-domain="unytics.io"`, the site of BI Components, filtered by hostname), in the
+  `<head>` of the Host pages only, never in a frame nor in a page to download. Only the deploy build writes it
+  (`ODA_ANALYTICS=1` in `deploy.yml`); Plausible follows `pushState` by itself. Tests answer plausible.io empty.
+- No service worker and no Parquet conversion of live sources: measured, the gain was nil.
+
 ### Light and dark
 
-Every page of the site, the dashboards included, is light by default for everyone, whatever the browser prefers:
-the build writes `<html data-theme="light">`. A button, in the header of the gallery and in the footer of every
-dashboard, switches to dark and back; `assets/theme.js` (served by the site, the only script of the site's own
-origin that a dashboard loads: `'self'` in its `script-src`) keeps the choice in `localStorage` for the whole
-gallery and applies it before the first paint. BI Components follow `data-theme` (Canvas, CanvasText). So a page
-never paints `html`, `body` or `:root` (no `color`, `background`, `font-family`; Inter comes with the library) and
-never sets `data-theme` itself: `validate.py` refuses both. Text colours are relative to the theme
-(`color-mix(in srgb, CanvasText 65%, transparent)`, `var(--bic-...)`). `render.mjs` and `check_site.mjs` check, in
-a browser that prefers dark, that a page is light, turns dark (page and components) after a click, and stays dark
-on the next page.
+Every page of the site is light by default for everyone, whatever the browser prefers: the build writes
+`<html data-theme="light">`. The button of the header switches to dark and back; `assets/theme.js` keeps the choice in
+`localStorage` for the whole gallery and applies it before the first paint, and the Host gives it to the frame
+(`theme` at start, then `setState({ theme })`, without reloading it). The Host forces no background colour. A
+dashboard never paints `html`, `body` or `:root` (no `color` or `background`): `validate.py` refuses it. Text colours
+are relative to the theme (`color-mix(in srgb, CanvasText 65%, transparent)`, `var(--bic-...)`). `render.mjs` and
+`check_site.mjs` check, in a browser that prefers dark, that a page is light, turns dark (page and components of the
+frame) after a click, and stays dark on the next page.
 
 ### Thumbnails
 
-`scripts/render.mjs` captures each artifact at 1200x750 and reduces it to 600x375 (about 50-70 KB).
+`scripts/render.mjs` captures the frame of each artifact (1200 px wide, 16:10) and reduces it to 600x375 (about
+50-70 KB).
 The committed `thumbnail.png` comes from the pull request that adds or changes the artifact (run the script
 locally; CI also uploads them as a workflow artifact). The deploy workflow captures them again from the live
 data into the published site only: no workflow pushes to `main`. When an artifact fails to render at deploy
@@ -83,7 +114,7 @@ strict.
 ## Add an artifact
 
 1. Make sure every source exists in `sources/` (see below).
-2. Create `artifacts/<id>/` (lowercase, dashes) with `index.html` and `meta.yaml`:
+2. Create `artifacts/<id>/` (lowercase, dashes) with `dashboard.html` and `meta.yaml`:
 
    ```yaml
    id: my-dashboard
@@ -96,19 +127,19 @@ strict.
    tags: [climate]
    ```
 
-   `index.html` starts from an existing artifact. It loads exactly
-   `https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js`, which adds its stylesheet
-   (`layout.css`) and the font Inter itself: no `<link>` is needed (one to `layout.css` of the same version is
-   still accepted). It reads data with `<source-table>` whose `url` is the mirror or the `original_url` of a
-   source listed in `meta.yaml`, always with an explicit `format=` (BI Components 1.13 can guess it, the gallery
-   keeps it explicit). Its `<style>` sets typography only (see [Light and dark](#light-and-dark)).
+   `dashboard.html` starts from an existing artifact. It is a fragment: the content only (headings, text,
+   BI Components tags, an optional `<style>` or inline `<script>`), no `<!DOCTYPE>`, `<html>`, `<head>`, `<body>` and
+   no script file: the site loads BI Components itself. It reads data with `<source-table>` whose `url` is the mirror
+   or the `original_url` of a source listed in `meta.yaml`, always with an explicit `format=`. Its measures are safe
+   SQL (the Host refuses anything else): conditions in `case when` (`max(case when year = 2025 then co2 end)`), no
+   `filter (where ...)`, no `where=`, no sub-query; a subset of rows, a join or a window goes in a `<source-view>`.
 3. Check it:
 
    ```sh
    pip install -r requirements.txt -r mcp/requirements.txt && npm ci && npx playwright install chromium
    python scripts/validate.py && python -m pytest -q && python -m pytest -q mcp/tests
    python scripts/build_site.py && node scripts/render.mjs --only my-dashboard
-   npx pagefind --site _site && node scripts/check_site.mjs
+   node --test tests/render.test.mjs && npx pagefind --site _site && node scripts/check_site.mjs
    python -m http.server -d _site 8000   # then open http://localhost:8000
    ```
 
@@ -148,49 +179,48 @@ and redistribution of the mirror belongs here; the attribution is shown on every
 
 ## Security rules of the gallery
 
-Artifacts arrive from a public MCP server (save_artifact), so an artifact is treated as untrusted HTML. They are
-enforced by `scripts/validate.py` (tested in `tests/test_validate.py`) and by the build:
+Artifacts arrive from a public MCP server (save_artifact), so an artifact is treated as untrusted code. The browser
+isolates it; the CI checks what the browser cannot:
 
-- **Tags**: an allowlist of plain HTML for text and layout (headings, paragraphs, lists, tables, `div`,
-  `span`, `a`, `details`...) and the BI Components tags. No `iframe`, `object`, `embed`, `form`, `input`,
-  `img`, `svg`, `base`, `template`; no `<source-api>`, `<source-cube>`, `<source-supabase>`.
-- **Script**: exactly one, `https://cdn.jsdelivr.net/npm/bi-components@<exact version>/dist/bi-components.js`,
-  with no inline code. No `on*` attribute, no `javascript:`, `data:` or `vbscript:` URL.
-- **Attributes**: those of HTML listed in the validator, and for BI Components those of its manifest for that
-  version (`scripts/bi-components.tags.json`): a misspelt attribute, which the library would ignore silently,
-  is an error. Sizes need a unit.
-- **CSS**: `<style>` and `style=""` without `@import` or `url()`; no colour, background or font-family on
-  `html`, `body` or `:root`, and no `data-theme` attribute (the reader chooses light or dark).
-- **Data**: `<source-table url>` is the mirror or the `original_url` of a source of `meta.yaml`, with an
-  explicit `format=` that matches it; `measures-file` is refused. Every source listed must be read.
-- **Content-Security-Policy**: injected by the build as the first element of `<head>` of every artifact
-  (an artifact may not carry its own `http-equiv`):
+- **Sandbox**: each artifact runs in the frame of `embedDashboard` (`sandbox="allow-scripts"`, opaque origin, its own
+  policy with `connect-src 'none'` and `frame-src 'none'`, WebRTC and nested frames removed). Any HTML and inline
+  script is allowed: it cannot fetch anything, nor read the page, its storage or its cookies.
+  `tests/render.test.mjs` checks it from a script of a fixture (fetch fails, `window.parent.document` throws, inline
+  script runs).
+- **Queries**: the frame only asks the Host; the Host answers on the tables of that artifact only, with safe SQL
+  (`validateTableSpec`: known columns, a list of safe functions, no statement, no sub-query, no raw `where`).
+- **Data** (`validate.py`): `<source-table url>` is the mirror or the `original_url` of a source of `meta.yaml`, with an
+  explicit `format=` that matches it; `measures-file` and `<source-api>`, `<source-cube>`, `<source-supabase>` are
+  refused. Every source listed must be read; its licence and attribution are in the catalog.
+- **Shape** (`validate.py`): a fragment (no document tags, no script file), 200 KB at most; meta.yaml schema;
+  thumbnail a PNG under 300 KB.
+- **Rendering** (`render.mjs`): every artifact must render without a component in error (the message gives the title
+  of the component and the exact error), a problem of the Host (table, refused query, script error) or an error in the
+  console of any frame or worker; the failures are summarised in the job summary.
+- **Content-Security-Policy** of the Host pages, the same on every page, injected first in `<head>`:
 
   ```
-  default-src 'none'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src blob:;
-  connect-src 'self' https://cdn.jsdelivr.net https://extensions.duckdb.org <hosts of the originals it reads>;
-  style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net;
-  img-src 'self' data: blob:; base-uri 'none'; form-action 'none'
+  default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://plausible.io 'wasm-unsafe-eval';
+  worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://extensions.duckdb.org https://plausible.io
+  <hosts of the originals of the catalog>; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net;
+  font-src https://cdn.jsdelivr.net data:; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'
   ```
 
-  DuckDB-WASM runs in a worker created from a `blob:` URL, compiles its WebAssembly (`wasm-unsafe-eval`),
-  loads its `.wasm` from jsDelivr and the Parquet extension from extensions.duckdb.org; `'self'` is for
-  `assets/theme.js` only (the validator refuses any other script and inline code). `render.mjs` renders
-  every artifact under this policy and fails on any violation.
-- **Footer**: the build appends to every artifact its description, its sources with their attribution and
-  licence, links to the gallery and to the page source, and the light/dark button.
+  `'unsafe-inline'` is for the frames: a frame written inline (`srcdoc`) inherits the policy of its parent, and the
+  scripts of an artifact are inline; the frame adds its own policy (no network) on top.
 - **Review**: every change goes through a pull request, the `ci` check and a human review. Licences such as
   DVF's forbid re-identification: no artifact may list addresses, parcels or individual records.
 
 ## BI Components version
 
 The gallery and the MCP server use one exact version of BI Components, `BI_COMPONENTS_VERSION` in
-`scripts/catalog.py` (today 1.13.0): the validator, the build and the reference the server gives models read it.
-To move to another version, in one pull request:
+`scripts/catalog.py` (today 1.14.0): the Host of the site (`bi-components-host.js`, whose frames load the
+`bi-components.js` next to it), the pages to download and the reference the server gives models read it. Artifacts
+name no version. To move to another version, in one pull request:
 
 ```sh
-python scripts/bump_bi_components.py 1.14.0   # the constant, the script line of every artifact, the manifest
-# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.14.0 (the Python package, same version)
+python scripts/bump_bi_components.py 1.15.0   # checks the files on jsDelivr, then rewrites the constant
+# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.15.0 (the Python package, same version)
 ```
 
 then run the checks of "Add an artifact" and read the changelog of BI Components.
@@ -218,7 +248,7 @@ is redeployed after each merge that changes them.
 | `query(sql)` | One DuckDB `SELECT` on the server, over the tables of the catalog (by table name) and over public https files (`read_csv_auto('https://...')`, `read_parquet`, `read_json_auto`). Gives at most 500 rows to the model. |
 | `bi_components_reference()` | The reference of the BI Components tags for this server (from the Python package of the same version), the rules of a page of the gallery, a page to start from, and the tables with their columns. A tool, not a resource: clients do not all read resources, and it is too long for the instructions of the server. |
 | `run_queries(queries)` | The query contract of BI Components (`claude-mcp` connector): a dashboard drawn as a Claude artifact, with no source tag, calls it to compute its figures on the catalog. Checked with the Python package (`validate_spec`, `compile_sql`, views). |
-| `save_artifact(...)` | Checks the page with the rules of the gallery (`check_artifact` of `scripts/validate.py`, and `validate_dashboard`), writes the gallery version (adds the `<source-table>` elements), creates the branch `artifact/<id>-<hash7>`, commits `index.html`, `meta.yaml` and any new `sources/<id>.yaml`, and opens a pull request. It never merges. Answers the address of the pull request and the future address of the page. |
+| `save_artifact(...)` | Takes the whole page Claude wrote, extracts its fragment (the content of `<body>`, the `<style>` and inline scripts of `<head>`; no script file), adds the `<source-table>` elements of the catalog, checks it with the rules of the gallery (`check_artifact` of `scripts/validate.py`, and `validate_dashboard`), creates the branch `artifact/<id>-<hash7>`, commits `dashboard.html`, `meta.yaml` and any new `sources/<id>.yaml`, and opens a pull request. It never merges. Answers the address of the pull request and the future address of the page. |
 
 The instructions of the server tell the model: the catalog first, then the internet for an open dataset; analyse
 with `query`; draw what it found in the conversation itself; propose a live dashboard as a Claude artifact written

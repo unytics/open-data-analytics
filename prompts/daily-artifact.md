@@ -49,14 +49,14 @@ figure, true for the latest data, that the dashboard will show. Write down the f
 
 One whole HTML document that follows bi_components_reference:
 - the single script line of BI Components that the reference gives (it adds the stylesheet and the font itself);
-  no other script, no inline script, no source tag (save_artifact adds them);
+  no source tag (save_artifact adds them). save_artifact keeps the content of <body> with its <style> and inline
+  scripts: in the gallery it runs in a sandboxed frame, with no network;
 - an h1 that states the finding, a short paragraph that says what the page shows and from which data, then 4 to 8
   components: score-cards for the key figures, a chart over time, a ranking or a breakdown, a filter if it helps;
   name the source and its licence in the text;
 - measures as plain SQL with the functions the reference lists, conditions in `case when`; anything else in a
   `<source-view>`;
-- light or dark is the reader's choice (a button of the gallery): no color, background or font-family on html, body
-  or :root, no data-theme attribute; colors of text relative to the theme (CanvasText, color-mix(in srgb, CanvasText
+- light or dark is the reader's choice (a button of the gallery): no color or background on html, body or :root; colors of text relative to the theme (CanvasText, color-mix(in srgb, CanvasText
   65%, transparent), var(--bic-...)); typography (sizes, margins, max-width) is free;
 - dates as DATE or TIMESTAMP columns for time series and period filters; a relative default period for live data.
 

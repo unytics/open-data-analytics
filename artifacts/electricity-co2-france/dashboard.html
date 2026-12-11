@@ -1,16 +1,7 @@
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Électricité française et CO₂</title>
-<script src="https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js" defer></script>
 <style>
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-</head>
-<body>
 <h1>Quand l'électricité française est-elle la plus carbonée ?</h1>
 <p class="lede">Production et consommation au quart d'heure (éCO2mix temps réel, RTE). L'intensité carbone suit le gaz, qui monte avec la consommation d'hiver et aux heures de pointe du soir.</p>
 <p class="note">Données en direct : le fichier est relu à chaque visite. Les prévisions du lendemain (sans consommation) sont exclues. Puissances en MW, intensité carbone en g de CO₂ par kWh.</p>
@@ -33,5 +24,3 @@
   <area-chart title="Production par filière, moyenne hebdomadaire (MW)" table="mix_ok" measure="avg(nucleaire) as Nucléaire, avg(hydraulique) as Hydraulique, avg(eolien) as Éolien, avg(solaire) as Solaire, avg(gaz) as Gaz, avg(bioenergies) as Bioénergies" time="week" stacked format="int"></area-chart>
   <bar-chart title="Intensité carbone selon l'heure (g/kWh)" table="mix_ok" measure="avg(taux_co2) as CO2" by="heure" sort-by="heure" limit="24" format="dec"></bar-chart>
 </bi-row>
-</body>
-</html>

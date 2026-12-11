@@ -250,15 +250,15 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, fetcher: F
     meta = gallery.make_meta(aid, title, description, lang or "", sids, tags,
                              created if isinstance(created, dt.date) else None)
 
-    page = gallery.gallery_html(html, every, sids)
-    errors = check_artifact(aid, meta, page, every, repo.tags)
+    page = gallery.gallery_fragment(html, every, sids)
+    errors = check_artifact(aid, meta, page, every)
     # The queries of the page as the server will answer them in Claude: the same checks as BI Components
     checked = validate_dashboard(html, setup="sandbox", capabilities=engine.capabilities(added))
     errors += [f"line {e.get('line')}: {e['message']}" if e.get("line") else e["message"] for e in checked["errors"]]
     if errors:
         raise ValueError("\n".join(errors))
 
-    files = {f"artifacts/{aid}/index.html": page, f"artifacts/{aid}/meta.yaml": gallery.meta_yaml(meta)}
+    files = {f"artifacts/{aid}/dashboard.html": page, f"artifacts/{aid}/meta.yaml": gallery.meta_yaml(meta)}
     for sid, source in added.items():
         files[f"sources/{sid}.yaml"] = gallery.source_yaml(source)
     digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:7]

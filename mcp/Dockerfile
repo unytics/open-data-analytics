@@ -14,13 +14,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY mcp/requirements.txt mcp/requirements.txt
 RUN pip install --no-cache-dir -r mcp/requirements.txt
-COPY scripts/catalog.py scripts/validate.py scripts/bi-components.tags.json scripts/
+COPY scripts/catalog.py scripts/validate.py scripts/
 COPY sources/ sources/
 COPY data/ data/
 COPY artifacts/ artifacts/
 COPY mcp/oda_mcp/ mcp/oda_mcp/
 # The reference of the tags and the catalog load once here: a broken catalog fails the build, not the first call
-RUN python -c "import sys; sys.path.insert(0, 'mcp'); from oda_mcp.repo import Repository; r = Repository(); print(len(r.sources), 'sources', len(r.tags), 'tags')"
+RUN python -c "import sys; sys.path.insert(0, 'mcp'); from oda_mcp.repo import Repository; r = Repository(); print(len(r.sources), 'sources', len(r.artifacts), 'artifacts')"
 USER nobody
 EXPOSE 8080
 CMD ["sh", "-c", "exec uvicorn oda_mcp.server:app --app-dir mcp --host 0.0.0.0 --port \"$PORT\" --no-server-header --proxy-headers --forwarded-allow-ips '*'"]

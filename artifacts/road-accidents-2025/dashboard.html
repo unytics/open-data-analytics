@@ -1,16 +1,7 @@
-<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Accidents de la route en 2025</title>
-<script src="https://cdn.jsdelivr.net/npm/bi-components@1.13.0/dist/bi-components.js" defer></script>
 <style>
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-</head>
-<body>
 <h1>Hors agglomération, 11 tués pour 100 accidents, contre 3 en ville</h1>
 <p class="lede">Accidents corporels de la circulation routière en France en 2025 (fichier BAAC). Les accidents se concentrent en ville, mais les morts sur les routes de campagne.</p>
 <p class="note">Deux fichiers CSV d'origine (accidents et personnes impliquées) lus et joints dans le navigateur.</p>
@@ -47,5 +38,3 @@ from usagers u join caract c using (Num_Acc)
   <bar-chart title="Accidents par heure" table="victimes" measure="count(distinct accident) as Accidents" by="heure" sort-by="heure" limit="24" format="int"></bar-chart>
   <bar-chart title="Tués par âge et sexe" table="victimes" measure="sum(tue) as Tués" by="age" breakdown-by="sexe" sort-by="age" stacked format="int"></bar-chart>
 </bi-row>
-</body>
-</html>
