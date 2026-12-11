@@ -1103,21 +1103,23 @@ CONNECTOR_VALUE = ("Claude can already answer many questions with web search; th
                    "published), live feeds read when you ask, a dashboard that stays live in a Claude artifact and "
                    "recomputes through the connector, and a way to propose it to this gallery.")
 NAME_IT = "Name the connector in your request, or Claude may just search the web."
-# Prompts that need the connector (sources/*.yaml): (prompt, the source it reads, the tools Claude should call).
-# Each one was run with query on the tables of the catalog before being written here; no figure is quoted that was not
-# computed. The figures of live sources change: never quote them here.
+# Prompts that need the connector: (prompt, the source of the catalog it reads or None for a source found on the web,
+# the tools Claude should call). Each one on the catalog was run with query on its tables before being written here;
+# no figure is quoted that was not computed. The figures of live sources change: never quote them here. Asking for
+# "a dashboard" is enough: with the connector named, Claude writes a BI Components page, not its built-in dashboard.
 GUIDE_PROMPTS = [
     ("With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France "
      "right now, by region?", "fuel-prices-fr", ("search_sources", "query")),
-    ("Using the Open Data Analytics connector, give me the median price per m² of apartments sold in Paris in 2025 by "
-     "arrondissement, comparing small (under 30 m²) and large (80 m² or more) ones, then build a live BI Components "
-     "dashboard.",
+    ("With Open Data Analytics, what is the median price per m² of apartments sold in Paris in 2025 by arrondissement, "
+     "small ones (under 30 m²) versus large ones (80 m² or more)? Make a dashboard.",
      "dvf-paris-2025", ("search_sources", "query", "bi_components_reference")),
     ("With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas "
-     "was burned? Make it a live BI Components dashboard I can propose to the gallery.", "eco2mix-national-realtime",
+     "was burned? Make a dashboard.", "eco2mix-national-realtime",
+     ("search_sources", "query", "bi_components_reference")),
+    ("Pick an energy, climate, prices or transport story in this week's news, search the web for an open dataset from "
+     "an official publisher that sheds light on it, analyse it with the Open Data Analytics connector and make a "
+     "dashboard. Then propose it to the gallery.", None,
      ("search_sources", "query", "bi_components_reference", "save_artifact")),
-    ("With Open Data Analytics, which European countries increased their share of renewable energy the most between "
-     "2015 and 2025?", "eurostat-renewables-share", ("search_sources", "query")),
 ]
 # A result of the second prompt (DVF Paris 2025, a closed year: it does not change), computed with query
 GUIDE_RESULT = ("For apartments sold in Paris in 2025, the median price is 14,146 €/m² in the 6th arrondissement and "
@@ -1129,11 +1131,12 @@ def guide_prompts(sources: dict[str, dict]) -> str:
     """The prompts of the guide, each with its source and the tools it calls."""
     items = []
     for prompt, sid, tools in GUIDE_PROMPTS:
-        if sid not in sources:
+        if sid is not None and sid not in sources:
             continue
         calls = ", ".join(f"<code>{t}</code>" for t in tools)
-        items.append(f'<li><p>&ldquo;{E(prompt)}&rdquo;</p><span class="src"><a href="/sources/{sid}/">'
-                     f'{E(short_source(sources[sid]["title"]))}</a> &middot; {calls}</span></li>')
+        src = (f'<a href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a>' if sid
+               else "A new source found on the web")
+        items.append(f'<li><p>&ldquo;{E(prompt)}&rdquo;</p><span class="src">{src} &middot; {calls}</span></li>')
     return '<ul class="asks" id="try">\n' + "\n".join(items) + "\n</ul>"
 
 
@@ -1188,7 +1191,7 @@ source: a starting point for your own.</p>
 <li><code>run_queries</code> is called by the dashboard itself, not by Claude, to read the tables of the catalog.</li>
 </ul>
 <p><strong>What you get.</strong> An answer with figures read from the data, its source and licence named. Ask for a
-<strong>BI Components dashboard</strong> and Claude writes an HTML page artifact whose charts query the catalog through
+<strong>dashboard</strong> and Claude writes an HTML page artifact whose charts query the catalog through
 the connector each time it is opened. Only such a page can be proposed to the gallery: Claude's built-in data or
 dashboard artifacts cannot. A live dashboard reads the tables of the catalog only; data found on the web can join the catalog
 when you propose the dashboard.</p>
