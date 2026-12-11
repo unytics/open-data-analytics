@@ -1,0 +1,44 @@
+attribution: NOAA Climate Prediction Center, Relative Oceanic Niño Index (RONI.ascii.txt), public domain
+columns:
+- description: 'Three-month season: DJF, JFM, FMA, MAM, AMJ, MJJ, JJA, JAS, ASO, SON, OND, NDJ'
+  name: season
+  type: VARCHAR
+- description: Year as written by NOAA (for NDJ, the year of November and December)
+  name: year
+  type: INTEGER
+- description: RONI in °C
+  name: anom
+  type: DOUBLE
+cors: false
+description: 'Three-month Niño 3.4 sea-surface temperature anomaly minus the anomaly averaged over the whole tropics
+  (20°S–20°N), rescaled, from ERSST. NOAA''s official index for ENSO monitoring: it removes the warming of the tropical
+  ocean as a whole. One row per overlapping three-month season since DJF 1950.'
+format: csv
+homepage: https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso/roni/
+licence: Public domain (U.S. Government work)
+licence_url: https://www.weather.gov/disclaimer
+notes: 'format is csv because the schema has no text option, but the original is a whitespace-aligned text
+  file (header ''SEAS   YR  ANOM''), not a real CSV,
+  served without CORS: pages read the Parquet mirror. Coverage checked on 2026-12-11: DJF 1950 to SON 2026, 922 rows, no missing values.
+  Cross-check: SON 2026 = 2.15 and the record DJF 1983 = 2.40 match the figures NOAA gave in its 10 December 2026
+  update as reported by the press (latest value 0.25 °C below the 2.4 °C record).'
+original_url: https://www.cpc.ncep.noaa.gov/data/indices/RONI.ascii.txt
+publisher: NOAA Climate Prediction Center (National Weather Service)
+size: about 16 KB of text (922 rows on 2026-12-11); mirror 3 KB
+tags:
+- climate
+- ocean
+- el-nino
+- enso
+- world
+title: NOAA CPC, Relative Oceanic Niño Index (RONI), 1950 to date
+update_frequency: monthly
+mirror: data/noaa-cpc-roni.parquet
+mirror_sql: |
+  select a[1] as season, a[2]::int as year, a[3]::double as anom
+  from (
+    select regexp_split_to_array(trim(line), '\s+') as a
+    from read_csv('{input}', delim = '\t', header = true, columns = {'line': 'VARCHAR'})
+    where trim(line) <> ''
+  )
+mirror_refreshed: 2026-12-11

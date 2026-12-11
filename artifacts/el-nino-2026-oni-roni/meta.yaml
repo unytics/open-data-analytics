@@ -1,0 +1,17 @@
+id: el-nino-2026-oni-roni
+title: 'El Niño 2026: a record on NOAA''s traditional ONI, fourth so far on its official relative index (RONI),
+  1950–2026'
+description: 'Compares the 2026 El Niño with every El Niño since 1950 on NOAA''s two indices: the traditional Oceanic
+  Niño Index (ONI), on which it is already the strongest, and the Relative Oceanic Niño Index (RONI), now used for
+  official monitoring, on which it ranks fourth so far. Also shows its record build-up and the widening gap between
+  the two indices. Data: NOAA Climate Prediction Center, public domain.'
+lang: en
+sources:
+- noaa-cpc-oni
+- noaa-cpc-roni
+created: 2026-12-11
+tags:
+- climate
+- ocean
+- el-nino
+- world
