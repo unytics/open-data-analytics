@@ -88,7 +88,8 @@ async function open({ api = true } = {}) {
   return { page, posts, turnstileLoads, control };
 }
 
-// The order of the gallery as built (most recent first); the counts make the last one the most popular and hide one
+// The order of the gallery as built (most recent first); the counts make the last one the most popular (7 votes, the
+// others 0 to 3 whatever the number of artifacts) and hide the first
 const built = await (async () => {
   const { page } = await open({ api: false });
   await page.goto(`${base}/`, { waitUntil: 'load' });
@@ -98,7 +99,7 @@ const built = await (async () => {
 })();
 if (built.length < 3) problems.push(`the gallery has ${built.length} cards: at least 3 are needed for this test`);
 const [hiddenId, , popularId] = [built[0], built[1], built[built.length - 1]];
-const COUNTS = Object.fromEntries(built.map((id, i) => [id, { votes: i, reports: 0, hidden: false }]));
+const COUNTS = Object.fromEntries(built.map((id, i) => [id, { votes: i % 4, reports: 0, hidden: false }]));
 COUNTS[hiddenId] = { votes: 1, reports: 3, hidden: true };
 COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
 
@@ -126,6 +127,9 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
   await page.click('[data-oda-sort="popular"]');
   const popular = await page.$$eval('[data-oda-cards] .card:not([hidden])', (els) => els.map((e) => e.dataset.id));
   if (popular[0] !== popularId) problems.push(`Popular: first card ${popular[0]}, not ${popularId}`);
+  // The whole order: by votes, then most recent first (the order of the build), the hidden one left out
+  const expected = built.filter((id) => id !== hiddenId).sort((a, b) => COUNTS[b].votes - COUNTS[a].votes);
+  if (popular.join() !== expected.join()) problems.push(`Popular: ${popular.join()}, not ${expected.join()}`);
   await page.click('[data-oda-sort="recent"]');
   const recent = await page.$$eval('[data-oda-cards] .card', (els) => els.map((e) => e.dataset.id));
   if (recent.join() !== built.join()) problems.push(`Recent does not give back the order of the build: ${recent.join()}`);
