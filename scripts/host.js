@@ -254,82 +254,43 @@ new MutationObserver(() => dashboard?.setState({ theme: { mode: theme() } }))
 // Only when the page has the site key of the Turnstile widget (<meta name="oda-turnstile">, written by the build when
 // it has the key). Every control is written hidden and shown only once GET /api/counts answers: if the API does not
 // answer (not deployed yet, down), nothing is shown and nothing else changes. No cookie: the server keeps a salted
-// fingerprint, never the address; this browser remembers its own votes in localStorage (oda-votes), only to show the
-// pressed state of the buttons. An artifact that readers reported (hidden in the counts) leaves the gallery; its page
+// fingerprint, never the address. An artifact that readers reported (hidden in the counts) leaves the gallery; its page
 // stays, with a banner.
 //
-// A vote is instant: the button and its count change at the click (optimistic), then the POST confirms them, or they
-// come back with a discreet note if it fails. Its answer carries the new count: /api/counts is not asked again.
+// The server is the single source of truth of the votes: the buttons and their counts show the last answer of the
+// server, nothing else: /api/counts at load (the counts, and `mine`: the dashboards this reader voted for, from their
+// fingerprint), then the answer of each vote ({voted, votes}, committed by the server). This browser keeps no vote state
+// of its own (no localStorage: the keys of earlier versions are removed at load), shows nothing before the server
+// answers, and never sends a vote again by itself. At the click the button is busy (disabled, « … ») and the POST
+// leaves at once with the token prepared at load; on its answer the button shows `voted` and `votes`; on a failure it
+// shows the last answer of the server again, with a short note. The POST is sent with keepalive (the browser finishes
+// it after the page is gone): a reload right after the click shows what the server holds then.
 // The challenge (Turnstile, managed mode, appearance interaction-only: nothing is shown unless Cloudflare asks for a
 // checkbox) takes 2 to 3 s (script, then challenge): its widget is rendered as soon as /api/counts answers on a page
 // with vote buttons, and kept (navigation without reload included), so that one valid unused token is ready before
 // any click: a token serves once, a new one is asked for right after use, and one is renewed before its 300 s
 // (TOKEN_TTL_MS). Reports, rarer, get their own widget when the reader opens the Report box.
-// A vote survives a reload or a navigation right after the click: its POST is sent with keepalive (the browser
-// finishes it after the page is gone) as soon as a token is ready, and the vote waiting for its confirmation is kept
-// in localStorage (oda-vote-pending): the next page shows it and sends it again (the server keeps one vote per
-// reader: sending it twice changes nothing).
 
 const TURNSTILE_JS = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-const VOTES_KEY = 'oda-votes';
-const RECENT_KEY = 'oda-vote-counts';  // the counts this browser's votes were answered with, with their time
-const RECENT_MS = 3 * 60 * 1000;       // a safety net: /api/counts is never cached at the edge, a few seconds per server instance
 const TOKEN_TTL_MS = 270 * 1000;       // a token of Turnstile is valid 300 s: renewed before, a margin for the POST
-const PENDING_KEY = 'oda-vote-pending'; // the votes clicked and not confirmed yet: {id: [wanted, shown count, time]}
-const PENDING_MS = 10 * 60 * 1000;     // older ones are dropped
+// The vote state that earlier versions kept in this browser: removed at load, never read
+for (const key of ['oda-votes', 'oda-vote-counts', 'oda-vote-pending']) try { localStorage.removeItem(key); } catch { /* none */ }
 const siteKey = () => document.querySelector('meta[name="oda-turnstile"]')?.content || '';
-let counts = null;
+let counts = null;                     // {id: {votes, reports, hidden}}: the last answer of the server
+let mine = new Set();                  // the dashboards this reader voted for, as the server last said
 let countsLoad = null;
 let sortBy = 'recent';
 let turnstileLoad = null;
-
-function myVotes() {
-  try { return new Set(JSON.parse(localStorage.getItem(VOTES_KEY) || '[]')); } catch { return new Set(); }
-}
-
-function remember(id, on, votes) {
-  const mine = myVotes();
-  if (on) mine.add(id); else mine.delete(id);
-  try {
-    localStorage.setItem(VOTES_KEY, JSON.stringify([...mine]));
-    const recent = JSON.parse(localStorage.getItem(RECENT_KEY) || '{}');
-    recent[id] = [votes, Date.now()];
-    for (const [key, [, at]] of Object.entries(recent)) if (Date.now() - at > RECENT_MS) delete recent[key];
-    localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-  } catch { /* private mode: the state is not kept */ }
-}
-
-// The count of a vote of this browser answered less than RECENT_MS ago wins over /api/counts, which may predate it
-function withRecentVotes(data) {
-  try {
-    for (const [id, [votes, at]] of Object.entries(JSON.parse(localStorage.getItem(RECENT_KEY) || '{}'))) {
-      if (Date.now() - at < RECENT_MS && data[id]) data[id] = { ...data[id], votes };
-    }
-  } catch { /* nothing kept */ }
-  return data;
-}
-
-function pendingVotes() {
-  try {
-    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}');
-    for (const [id, [, , at]] of Object.entries(pending)) if (!(Date.now() - at < PENDING_MS)) delete pending[id];
-    return pending;
-  } catch { return {}; }
-}
-
-function setPending(id, entry) {
-  try {
-    const pending = pendingVotes();
-    if (entry) pending[id] = entry; else delete pending[id];
-    if (Object.keys(pending).length) localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
-    else localStorage.removeItem(PENDING_KEY);
-  } catch { /* private mode: the vote is not kept across a reload */ }
-}
+const busy = new Set();                // the artifacts whose vote is being sent
 
 function loadCounts() {
-  countsLoad ??= fetch('/api/counts', { headers: { accept: 'application/json' } })
+  countsLoad ??= fetch('/api/counts', { headers: { accept: 'application/json' }, cache: 'no-store' })
     .then((response) => (response.ok ? response.json() : null))
-    .then((data) => { counts = data && typeof data.artifacts === 'object' ? withRecentVotes(data.artifacts) : null; return counts; })
+    .then((data) => {
+      counts = data && typeof data.artifacts === 'object' ? data.artifacts : null;
+      mine = new Set(Array.isArray(data?.mine) ? data.mine : []);
+      return counts;
+    })
     .catch(() => null);
   return countsLoad;
 }
@@ -344,22 +305,16 @@ function sortCards() {
   list.append(...cards);
 }
 
-// The votes in flight, by artifact: what the server confirmed (confirmed, votes) and what the reader wants (wanted)
-const voting = new Map();
-
-function shownVote(id, mine) {
-  const s = voting.get(id);
-  if (!s) return { pressed: mine.has(id), n: counts?.[id]?.votes || 0 };
-  return { pressed: s.wanted, n: Math.max(0, s.votes + (s.wanted === s.confirmed ? 0 : s.wanted ? 1 : -1)) };
-}
-
 function showVotes(id) {
-  const mine = myVotes();
   for (const button of document.querySelectorAll('[data-oda-vote]')) {
-    if (id && button.dataset.odaVote !== id) continue;
-    const { pressed, n } = shownVote(button.dataset.odaVote, mine);
-    button.querySelector('[data-oda-votes]').textContent = String(n);
+    const aid = button.dataset.odaVote;
+    if (id && aid !== id) continue;
+    const pressed = mine.has(aid);
+    const sending = busy.has(aid);
+    button.querySelector('[data-oda-votes]').textContent = sending ? '…' : String(counts?.[aid]?.votes || 0);
     button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    button.disabled = sending;
+    if (sending) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
     button.title = pressed ? 'You voted for this dashboard (click again to take it back)' : 'Vote for this dashboard';
     button.hidden = false;
   }
@@ -379,7 +334,6 @@ function showCommunity() {
     sortCards();
     if (document.querySelector('[data-oda-cards]')) applyFilters();
     if (document.querySelector('[data-oda-vote]')) tokenWidget('vote');
-    resumeVotes(data);
   });
 }
 
@@ -489,61 +443,26 @@ function note(id, text) {
   }
 }
 
-// At the click: the button changes at once; the votes of this artifact are then sent, one at a time, until the server
-// agrees with what the reader wants (a second click while the first is sent takes the vote back)
-function vote(button) {
+// At the click: busy, the POST leaves at once (with the token prepared at load), then the answer of the server is shown;
+// on a failure, its last answer again, with a note
+async function vote(button) {
   const id = button.dataset.odaVote;
-  let s = voting.get(id);
-  if (!s) {
-    const confirmed = myVotes().has(id);
-    s = { confirmed, votes: counts?.[id]?.votes || 0, wanted: confirmed, running: false };
-    voting.set(id, s);
-  }
-  s.wanted = !s.wanted;
+  if (busy.has(id) || !counts) return;
+  const on = !mine.has(id);
+  busy.add(id);
   showVotes(id);
-  setPending(id, [s.wanted, shownVote(id, myVotes()).n, Date.now()]);  // until the server confirms what is wanted
-  if (!s.running) send(id, s);
-}
-
-// The votes a previous page clicked and could not confirm (reloaded or left right after the click): shown as clicked,
-// and sent again (what the server holds is unknown: their POST may have arrived or not)
-function resumeVotes(data) {
-  for (const [id, [wanted, shown]] of Object.entries(pendingVotes())) {
-    if (voting.has(id)) continue;
-    if (!data[id]) { setPending(id, null); continue; }
-    const s = { confirmed: null, votes: Math.max(0, shown - (wanted ? 1 : -1)), wanted, running: false };
-    voting.set(id, s);
-    showVotes(id);
-    send(id, s);
-  }
-}
-
-async function send(id, s) {
-  s.running = true;
-  for (const b of document.querySelectorAll(`[data-oda-vote="${CSS.escape(id)}"]`)) b.dataset.odaPending = 'true';
   try {
-    for (let round = 0; s.wanted !== s.confirmed && round < 4; round += 1) {
-      const on = s.wanted;
-      const token = await takeToken('vote');
-      const data = await post(id, 'vote', { token, vote: on });
-      s.confirmed = data.voted;
-      s.votes = data.votes;
-      counts = { ...(counts || {}), [id]: { ...(counts?.[id] || {}), votes: data.votes } };
-      remember(id, data.voted, data.votes);
-    }
-    s.wanted = s.confirmed;
-    setPending(id, null);
-    showVotes(id);
+    const token = await takeToken('vote');
+    const data = await post(id, 'vote', { token, vote: on });
+    if (typeof data.voted !== 'boolean' || typeof data.votes !== 'number') throw new Error('unexpected answer');
+    counts = { ...counts, [id]: { ...(counts[id] || {}), votes: data.votes } };
+    if (data.voted) mine.add(id); else mine.delete(id);
   } catch (error) {
-    if (s.confirmed === null) Object.assign(s, { confirmed: myVotes().has(id), votes: counts?.[id]?.votes || 0 });
-    s.wanted = s.confirmed;
-    setPending(id, null);
-    showVotes(id);
     note(id, `Your vote could not be saved: ${error.message}`);
     console.warn(`[open-data-analytics] vote: ${error.message}`);
   } finally {
-    s.running = false;
-    for (const b of document.querySelectorAll(`[data-oda-vote="${CSS.escape(id)}"]`)) delete b.dataset.odaPending;
+    busy.delete(id);
+    showVotes(id);
   }
 }
 
@@ -593,6 +512,7 @@ window.odaHost = {
   get dashboard() { return dashboard; },
   get shown() { return shown; },
   get counts() { return counts; },
+  get mine() { return [...mine]; },
   tokenReady: (action) => Boolean(widgets.get(action)?.token),
 };
 render();

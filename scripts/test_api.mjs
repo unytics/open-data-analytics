@@ -5,7 +5,7 @@
 // number other than 0); a POST answers 503, as a server without its database: the tests never vote.
 // scripts/check_community.mjs simulates the API itself, with votes and reports.
 
-export const EMPTY_COUNTS = JSON.stringify({ artifacts: {}, threshold: 3 });
+export const EMPTY_COUNTS = JSON.stringify({ artifacts: {}, mine: [], threshold: 3 });
 
 // Answers the request if it is for /api/; returns whether it did
 export function fakeApi(req, res) {

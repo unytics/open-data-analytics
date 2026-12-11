@@ -1,9 +1,11 @@
 """The HTTP API of the community features of the gallery, on the same service as /mcp (the Cloudflare Worker forwards
 https://opendata.unytics.io/api/ here):
 
-    GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, threshold}: the published
-                                          artifacts only; no-store (neither Cloudflare nor browsers keep it); each
-                                          instance keeps it COUNTS_CACHE_S in memory, dropped at its votes and reports
+    GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, mine: [id], threshold}: the
+                                          published artifacts only, and those the caller voted for (`mine`, from their
+                                          fingerprint: no token needed for a read); read from the store at each
+                                          request (no cache anywhere: the server is the single source of truth of the
+                                          page), no-store; a header Server-Timing (store, total), also logged
     POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back. The
                                           answer carries the new count (the page asks nothing else) and a header
                                           Server-Timing (verify: siteverify, store: Firestore, total), also logged
@@ -16,13 +18,17 @@ Neither the address nor the user agent is stored or logged; there is no cookie. 
 fingerprint (ArtifactStore). Limits per address (in memory, per instance) on top. CORS: the gallery only; a POST
 from another origin is refused.
 
+The page keeps no vote state of its own: it shows /api/counts at load, then the answer of each POST.
+
 Latency: siteverify and Firestore are called on HTTPS connections kept open between requests (keepalive.py), and the
 access token of Firestore is kept until it expires (firestore.MetadataToken): a vote costs one call to siteverify and
-one commit to Firestore (same region as Cloud Run, europe-west1), nothing else.
+one commit to Firestore (same region as Cloud Run, europe-west1), nothing else; /api/counts costs one list of the
+artifacts and one batchGet of the vote documents of the caller, sent at the same time.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import http.client
 import hmac
@@ -30,7 +36,7 @@ import json
 import logging
 import time
 import urllib.parse
-from typing import Any, Callable, Iterable
+from typing import Callable, Iterable
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -46,7 +52,6 @@ from .store import REPORT_REASONS, ArtifactStore, StoreUnavailable
 log = logging.getLogger("oda_mcp.api")
 SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_BODY = 4096
-COUNTS_CACHE_S = 3  # in memory, per instance; a vote or a report on the instance drops it at once
 NO_STORE = {"Cache-Control": "no-store"}
 
 # (secret, token, remote address) -> the answer of siteverify ({success, hostname, action, ...})
@@ -85,13 +90,11 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
     hostname = urllib.parse.urlparse(origin).hostname
     ready = store is not None and bool(settings.turnstile_secret)
     key = fingerprint_key(settings.turnstile_secret) if settings.turnstile_secret else b""
-    # The counts kept COUNTS_CACHE_S; `writes` counts the votes and reports of this instance: a read of the store that a
-    # write overtook is answered but not kept (it may predate the write), so a reader who reloads sees their vote
-    cache: dict[str, Any] = {"at": 0.0, "body": None, "writes": 0}
 
-    def written() -> None:
-        cache["writes"] += 1
-        cache["body"] = None
+    def reader(request: Request, aid: str) -> str:
+        """The fingerprint of the caller for an artifact: their address and user agent, no token."""
+        address = client_address(dict(request.headers), request.client.host if request.client else None)
+        return fingerprint(key, address, request.headers.get("user-agent", ""), aid)
 
     def cors(request: Request, headers: dict[str, str] | None = None) -> dict[str, str]:
         out = {**(headers or {}), "Vary": "Origin"}
@@ -106,23 +109,25 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
         return answer(request, {"error": "The votes and reports of the gallery are not available on this server yet."}, 503)
 
     async def counts(request: Request) -> Response:
+        """Read from the store at each request: the counts, and the artifacts the caller voted for (one batch read of
+        their vote documents, at the same time as the counts). Nothing kept between requests."""
         if not ready:
             return off(request)
-        if time.monotonic() - cache["at"] > COUNTS_CACHE_S or cache["body"] is None:
-            writes = cache["writes"]
-            try:
-                every = await run_in_threadpool(store.counts)  # type: ignore[union-attr]
-            except StoreUnavailable as error:
-                log.warning("counts: %s", error)
-                return off(request)
-            ids = set(published())
-            body = {"artifacts": {aid: {"votes": c.votes, "reports": c.reports, "hidden": c.hidden}
-                                  for aid, c in sorted(every.items()) if aid in ids},
-                    "threshold": settings.report_threshold}
-            if cache["writes"] == writes:
-                cache["body"], cache["at"] = body, time.monotonic()
-            return answer(request, body)
-        return answer(request, cache["body"])  # no-store: a reader who reloads after a vote sees it
+        started = time.perf_counter()
+        ids = sorted(set(published()))
+        fingerprints = {aid: reader(request, aid) for aid in ids}
+        try:
+            every, voted = await asyncio.gather(run_in_threadpool(store.counts),  # type: ignore[union-attr]
+                                                run_in_threadpool(store.voted, fingerprints))  # type: ignore[union-attr]
+        except StoreUnavailable as error:
+            log.warning("counts: %s", error)
+            return off(request)
+        timing = {"store": (time.perf_counter() - started) * 1000}
+        body = {"artifacts": {aid: {"votes": c.votes, "reports": c.reports, "hidden": c.hidden}
+                              for aid, c in sorted(every.items()) if aid in fingerprints},
+                "mine": sorted(set(voted) & set(ids)),
+                "threshold": settings.report_threshold}
+        return timed(request, "counts", timing, started, body)
 
     async def checked(request: Request, action: str, timing: dict[str, float]) -> tuple[str, dict] | JSONResponse:
         """The id and the body of a POST, once every guard passed; or the refusal. `timing` gets the duration of
@@ -158,13 +163,13 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
         if (not result.get("success") or (result.get("hostname") and result.get("hostname") != hostname)
                 or (result.get("action") and result.get("action") != action)):
             return answer(request, {"error": "The challenge of the page (Turnstile) failed: reload the page and try again."}, 403)
-        return fingerprint(key, address, request.headers.get("user-agent", ""), aid), body
+        return reader(request, aid), body
 
     def timed(request: Request, what: str, timing: dict[str, float], started: float, body: dict) -> JSONResponse:
-        """The answer of a POST that was written, with where its time went: Server-Timing (verify: siteverify,
-        store: the database, total) and one line of log (durations only: no address, no fingerprint)."""
+        """An answer with where its time went: Server-Timing (verify: siteverify, store: the database, total) and one
+        line of log (durations only: no address, no fingerprint)."""
         timing["total"] = (time.perf_counter() - started) * 1000
-        log.info("%s %s: %s", what, request.path_params["artifact_id"], ", ".join(f"{k} {v:.0f} ms" for k, v in timing.items()))
+        log.info("%s %s: %s", what, request.path_params.get("artifact_id", ""), ", ".join(f"{k} {v:.0f} ms" for k, v in timing.items()))
         return answer(request, body, headers={**NO_STORE, "Server-Timing": ", ".join(f"{k};dur={v:.1f}" for k, v in timing.items())})
 
     async def vote(request: Request) -> Response:
@@ -183,8 +188,7 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
             log.warning("vote: %s", error)
             return off(request)
         timing["store"] = (time.perf_counter() - started_store) * 1000
-        written()
-        # The new count is in the answer: the page shows it without asking /api/counts again
+        # The state committed by the transaction: the page shows it as it is, without asking /api/counts again
         return timed(request, "vote", timing, started, {"voted": voted, "votes": votes})
 
     async def report(request: Request) -> Response:
@@ -203,7 +207,6 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
             log.warning("report: %s", error)
             return off(request)
         timing["store"] = (time.perf_counter() - started_store) * 1000
-        written()
         return timed(request, "report", timing, started, {"reported": True, "new": new, "reports": reports})
 
     async def preflight(request: Request) -> Response:

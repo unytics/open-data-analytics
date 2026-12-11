@@ -478,6 +478,7 @@ COMMUNITY_CSS = """
 .vote{position:relative;z-index:2;display:inline-flex;align-items:center;gap:5px;margin-left:auto;min-height:28px;padding:0 9px;border:1px solid var(--rule);border-radius:999px;background:var(--bg);color:var(--muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
 .vote:hover{border-color:var(--accent);color:var(--accent)}
 .vote[aria-pressed="true"]{border-color:var(--accent);background:var(--tint);color:var(--accent)}
+.vote:disabled{cursor:progress;opacity:.75}
 .oda-actions .vote{min-height:36px;padding:0 12px;font-size:14px;margin-left:0}
 .sort{display:flex;gap:6px;align-items:center}
 .sort[hidden]{display:none}

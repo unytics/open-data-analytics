@@ -18,8 +18,8 @@
 // and the zone has a "cache everything" rule: every forwarded request is sent with cache: 'no-store' (NO_EDGE_CACHE),
 // which skips the lookup in that cache (an older copy, kept by an earlier version of this Worker, is never served)
 // and never stores the answer, whatever the cache rules of the zone. Every answer is sent to browsers with
-// Cache-Control: no-store (the Browser Cache TTL of the zone, 2 h, never touches no-store). The server keeps the
-// counts a few seconds in memory, dropped at each vote or report (mcp/oda_mcp/api.py).
+// Cache-Control: no-store (the Browser Cache TTL of the zone, 2 h, never touches no-store). The server keeps no
+// cache either: it reads the counts from its database at each request (mcp/oda_mcp/api.py).
 
 export const PREFIX = '/mcp';
 // The standard cache option of fetch() (compatibility date 2024-11-11 or later; the Worker uses 2025-06-01, set in

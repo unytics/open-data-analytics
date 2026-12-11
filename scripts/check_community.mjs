@@ -6,14 +6,17 @@
 //
 // The API (/api/) and Turnstile (challenges.cloudflare.com) are simulated by the browser (routes of Playwright); the
 // script of Turnstile is served under its real address, so the Content-Security-Policy of the site is tested too.
-// Checks: the controls are hidden until /api/counts answers, then show the counts; a reported artifact leaves the
-// gallery and its page shows a banner; Popular sorts by votes; a vote sends the answer of the challenge and can be
-// taken back; a report sends a reason; and when the API does not answer, nothing is shown and nothing fails.
-// The speed of a vote: Turnstile is rendered once at the display of a page with vote buttons, and its token is ready
-// before any interaction; the button and its count change at the click, before the server answers (the API and the
-// challenge are given realistic delays); a failed vote comes back with a note; a token serves once (a new one is asked
-// for after use), is renewed before it expires, and an expired one is not sent. A vote survives a reload right after
-// the click: its POST is sent with keepalive, and the next page shows it and finishes it (token ready or not yet).
+// The server is the single source of truth of the votes, and these checks hold the page to it:
+// - at load, the buttons show the counts of /api/counts and are pressed for its `mine`, nothing else;
+// - a click makes the button busy (disabled, « … ») and sends the POST at once, with the token prepared at load and
+//   keepalive; then the button shows the answer of the server (`voted`, `votes`), even when it is not the count the
+//   page had plus one; a failure shows the last answer of the server again, with a note;
+// - a reload shows exactly what the server holds then (a vote sent or not, the server changed in between or not):
+//   no vote is replayed, nothing is guessed;
+// - no vote state in localStorage, and the keys of earlier versions are removed at load.
+// Also: the controls are hidden until /api/counts answers; a reported artifact leaves the gallery and its page shows a
+// banner; Popular sorts by votes; Turnstile is rendered once per page, a token serves once and is renewed before it
+// expires; a report sends a reason; and when the API does not answer, nothing is shown and nothing fails.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
@@ -67,25 +70,32 @@ const RECORD_POSTS = () => {
   };
 };
 
-// The API keeps the votes of this browser (one reader: one vote per artifact, sent twice changes nothing), counted at
-// receipt; control.voteMs: delay of the answer to a vote; control.failVotes: votes answered 503
-async function open({ api = true, challengeMs = null } = {}) {
+// The API: the votes of one reader (this browser context; one vote per artifact, sent twice changes nothing), counted at
+// receipt; /api/counts answers the counts and `mine`. control.voteMs: delay of the answer to a vote; control.failVotes:
+// votes answered 503; control.others: votes of other readers counted with the next vote (the answer then differs from
+// what the page could guess); open({ voted }): the artifacts this reader had voted for before the test
+async function open({ api = true, challengeMs = null, voted = [] } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   // A page given challengeMs tells its tokens apart from those of the page before it (a tag per page)
   if (challengeMs !== null) await ctx.addInitScript((ms) => { window.__challengeMs = ms; window.__tokenTag = `-${Math.random().toString(36).slice(2)}`; }, challengeMs);
   await ctx.addInitScript(RECORD_POSTS);
   const posts = [];
-  const control = { voteMs: 0, failVotes: false };
+  const control = { voteMs: 0, failVotes: false, others: 0 };
   const state = structuredClone(COUNTS || {});
-  const voters = new Set();
+  const voters = new Set(voted);
   const turnstileLoads = [];
+  const server = { state, voters, counts: 0 };
   await ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
   await ctx.route('https://challenges.cloudflare.com/**', (route) => { turnstileLoads.push(route.request().url()); route.fulfill({ contentType: 'text/javascript', body: FAKE_TURNSTILE }); });
   await ctx.route(`${base}/api/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!api) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"off"}' });
-    if (path === '/api/counts') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ artifacts: state, threshold: 3 }) });
+    if (path === '/api/counts') {
+      server.counts += 1;
+      return route.fulfill({ contentType: 'application/json', headers: { 'cache-control': 'no-store' },
+        body: JSON.stringify({ artifacts: state, mine: [...voters].filter((id) => state[id]), threshold: 3 }) });
+    }
     const body = JSON.parse(request.postData() || '{}');
     posts.push({ path, body });
     if (path.endsWith('/vote')) {
@@ -98,9 +108,11 @@ async function open({ api = true, challengeMs = null } = {}) {
         if (body.vote) voters.add(id); else voters.delete(id);
         state[id] = { ...state[id], votes: state[id].votes + (body.vote ? 1 : -1) };
       }
+      state[id] = { ...state[id], votes: state[id].votes + control.others };
+      control.others = 0;
       const votes = state[id].votes;
       if (control.voteMs) await new Promise((ok) => setTimeout(ok, control.voteMs));
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ voted: body.vote, votes }) }).catch(() => {});
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ voted: voters.has(id), votes }) }).catch(() => {});
     }
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ reported: true, new: true, reports: 1 }) });
   });
@@ -118,8 +130,16 @@ async function open({ api = true, challengeMs = null } = {}) {
     if (control.failVotes && /status of 503/.test(text)) return;
     problems.push(`console error on ${page.url()}: ${text.slice(0, 300)}`);
   });
-  return { page, posts, turnstileLoads, control };
+  return { page, posts, turnstileLoads, control, server };
 }
+
+// What a vote button shows
+const look = (page, selector) => page.$eval(selector, (b) => ({
+  pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim(), disabled: b.disabled, busy: b.getAttribute('aria-busy') === 'true' }));
+const same = (a, b) => a.pressed === b.pressed && a.text === b.text;
+// The vote state kept by the page in localStorage: none is allowed (test-posts is the record of this test)
+const voteKeys = (page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k !== 'test-posts' && /vote/i.test(k)));
+const idle = (page, selector) => page.waitForFunction((b) => !document.querySelector(b).disabled, selector, { timeout: 10000 });
 
 // The order of the gallery as built (most recent first); the counts make the last one the most popular (7 votes, the
 // others 0 to 3 whatever the number of artifacts) and hide the first
@@ -137,9 +157,9 @@ COUNTS = Object.fromEntries(built.map((id, i) => [id, { votes: i % 4, reports: 0
 COUNTS[hiddenId] = { votes: 1, reports: 3, hidden: true };
 COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
 
-// 1. The API answers
+// 1. The API answers: load, sorting, votes, failure, reports
 {
-  const { page, posts, turnstileLoads, control } = await open();
+  const { page, posts, turnstileLoads, control, server } = await open({ voted: [built[2]] });
   await page.clock.install();
   await page.goto(`${base}/`, { waitUntil: 'load' });
   await page.waitForSelector('[data-oda-vote]:not([hidden])', { state: 'attached', timeout: 10000 }).catch(() => problems.push('no vote button shown on the gallery'));
@@ -148,14 +168,19 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
     count: document.querySelector('[data-oda-count]').textContent,
     sorts: !document.querySelector('[data-oda-sorts]').hidden,
     note: !document.querySelector('[data-oda-community-note]').hidden,
-    votes: Object.fromEntries([...document.querySelectorAll('[data-oda-vote]')].map((b) => [b.dataset.odaVote, b.textContent.trim()])),
+    votes: Object.fromEntries([...document.querySelectorAll('[data-oda-vote]')].map((b) => [b.dataset.odaVote, [b.textContent.trim(), b.getAttribute('aria-pressed')]])),
   }));
   if (state.shown.includes(hiddenId)) problems.push(`the reported artifact ${hiddenId} is still in the gallery`);
   if (state.shown.length !== built.length - 1) problems.push(`${state.shown.length} cards shown for ${built.length - 1}`);
   if (!state.count.startsWith(String(built.length - 1))) problems.push(`the count says "${state.count}"`);
   if (!state.sorts) problems.push('no Popular / Recent buttons');
   if (!state.note) problems.push('no sentence about the community on the gallery');
-  if (state.votes[popularId] !== '7') problems.push(`the vote button of ${popularId} says "${state.votes[popularId]}", not 7`);
+  // Load: every button shows the count of the server, pressed exactly for `mine`
+  for (const id of built.filter((i) => i !== hiddenId)) {
+    const expected = [String(COUNTS[id].votes), id === built[2] ? 'true' : 'false'];
+    if (state.votes[id]?.join() !== expected.join()) problems.push(`at load the button of ${id} is ${state.votes[id]}, not ${expected} (server)`);
+  }
+  if ((await voteKeys(page)).length) problems.push(`vote state in localStorage: ${await voteKeys(page)}`);
   // Turnstile is loaded and rendered at the display of the page, and its token is ready before any interaction
   await page.waitForFunction(() => window.odaHost.tokenReady('vote'), null, { timeout: 10000 })
     .catch(() => problems.push('no token of the challenge is ready at the display of the gallery'));
@@ -178,43 +203,44 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
   await page.hover(button);
   if (await challenges() !== 1) problems.push(`${await challenges()} challenges before the first vote, not 1`);
 
-  // A vote: the button is pressed and counts 8 at the click, while the server takes 800 ms to answer; then the POST
-  // carries the token prepared, and a new challenge is prepared for the next vote
+  // A vote, while the server takes 800 ms and two other readers vote too: busy at the click (disabled, « … », still
+  // not pressed: nothing is guessed), the POST leaves at once with the token prepared at load; then the button shows
+  // the answer of the server (pressed, 10), not the count of the page plus one
   control.voteMs = 800;
+  control.others = 2;
   const clicked = Date.now();
   await page.click(button);
-  const atClick = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
-  const shownMs = Date.now() - clicked;
-  if (atClick.pressed !== 'true' || atClick.text !== '8') problems.push(`at the click the button is ${JSON.stringify(atClick)}, not pressed with 8`);
-  if (shownMs > 400) problems.push(`the vote is shown ${shownMs} ms after the click`);
-  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 })
-    .catch(() => problems.push('the vote is never confirmed'));
-  const confirmedMs = Date.now() - clicked;
-  const after = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
-  if (after.pressed !== 'true' || after.text !== '8') problems.push(`after the answer the button is ${JSON.stringify(after)}`);
+  const atClick = await look(page, button);
+  if (!atClick.disabled || !atClick.busy || atClick.text !== '…' || atClick.pressed !== 'false') problems.push(`at the click the button is ${JSON.stringify(atClick)}, not busy`);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('test-posts') || '[]').length === 1, null, { timeout: 1000 })
+    .catch(() => problems.push('the POST does not leave at the click'));
+  const sentMs = Date.now() - clicked;
+  await idle(page, button).catch(() => problems.push('the vote is never answered'));
+  const answeredMs = Date.now() - clicked;
+  const after = await look(page, button);
+  if (after.pressed !== 'true' || after.text !== '10' || after.disabled) problems.push(`after the answer the button is ${JSON.stringify(after)}, not the server's (pressed, 10)`);
   const sent = posts.filter((p) => p.path === `/api/artifacts/${popularId}/vote`);
   if (sent.length !== 1 || sent[0].body.vote !== true || sent[0].body.token !== 'token-vote-1x00000000000000000000AA-1') problems.push(`the vote sent ${JSON.stringify(sent)}`);
   const sentFrom = await page.evaluate(() => JSON.parse(localStorage.getItem('test-posts') || '[]'));
   if (!sentFrom.length || !sentFrom.every((p) => p.keepalive)) problems.push(`a vote is sent without keepalive: ${JSON.stringify(sentFrom)}`);
-  if (await page.evaluate(() => localStorage.getItem('oda-vote-pending'))) problems.push('a confirmed vote is still kept as pending');
-  if (posts.some((p) => p.path === '/api/counts')) problems.push('the counts were asked again after a vote');
+  if (server.counts !== 1) problems.push(`/api/counts asked ${server.counts} times: once, at load`);
   await page.waitForFunction(() => window.__challenges === 2, null, { timeout: 10000 })
     .catch(() => problems.push('no new token is prepared after a vote'));
   if (turnstileLoads.length !== 1) problems.push(`Turnstile loaded ${turnstileLoads.length} times`);
-  console.log(`vote: shown ${shownMs} ms after the click, confirmed after ${confirmedMs} ms (API: 800 ms)`);
-  const stored = await page.evaluate(() => localStorage.getItem('oda-votes'));
-  if (!stored?.includes(popularId)) problems.push('the vote is not remembered by this browser');
+  console.log(`vote: POST sent ${sentMs} ms after the click, answer shown after ${answeredMs} ms (API: 800 ms)`);
+  if ((await voteKeys(page)).length) problems.push(`vote state in localStorage after a vote: ${await voteKeys(page)}`);
   const cookies = await page.context().cookies();
   if (cookies.length) problems.push(`cookies were set: ${cookies.map((c) => c.name).join(', ')}`);
 
-  // Taken back with the second token: each token serves once
+  // Taken back with the second token: each token serves once; the server answers 9
   control.voteMs = 0;
   await page.click(button);
-  if (await page.$eval(button, (b) => b.getAttribute('aria-pressed')) !== 'false') problems.push('a second click does not take the vote back at once');
-  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 }).catch(() => {});
+  await idle(page, button).catch(() => {});
   const back = posts.filter((p) => p.path.endsWith('/vote')).at(-1)?.body;
   if (back?.vote !== false) problems.push('taking the vote back did not send vote: false');
   if (back?.token !== 'token-vote-1x00000000000000000000AA-2') problems.push(`taking the vote back sent the token ${back?.token}`);
+  const taken = await look(page, button);
+  if (taken.pressed !== 'false' || taken.text !== '9') problems.push(`after taking the vote back the button is ${JSON.stringify(taken)}, not (not pressed, 9)`);
 
   // The token is renewed before it expires (300 s), without any action of the reader; an old one is never sent
   await page.waitForFunction(() => window.__challenges === 3, null, { timeout: 10000 }).catch(() => problems.push('no token prepared after the second vote'));
@@ -224,20 +250,21 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
     .catch(() => problems.push('the token is not renewed before it expires'));
   await page.clock.fastForward('00:09');
   await page.click(button);
-  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 }).catch(() => {});
+  await idle(page, button).catch(() => {});
   const fresh = posts.filter((p) => p.path.endsWith('/vote')).at(-1)?.body;
   if (fresh?.token !== 'token-vote-1x00000000000000000000AA-4') problems.push(`after 4 min 40 s the vote sent the token ${fresh?.token}, not a new one`);
 
-  // A failed vote: shown at the click, then back as before, with a discreet note
-  const before = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
+  // A failed vote: busy, then the last answer of the server again, with a short note
+  const before = await look(page, button);
   control.failVotes = true;
   control.voteMs = 300;
   await page.click(button);
-  const optimistic = await page.$eval(button, (b) => b.getAttribute('aria-pressed'));
-  if (optimistic === before.pressed) problems.push('a vote that will fail is not shown at the click');
+  const busy = await look(page, button);
+  if (!busy.disabled || busy.text !== '…' || busy.pressed !== before.pressed) problems.push(`a vote that will fail is ${JSON.stringify(busy)} at the click, not busy`);
   await page.waitForSelector(`[data-oda-vote-note="${popularId}"]`, { timeout: 10000 }).catch(() => problems.push('no note after a failed vote'));
-  const reverted = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
-  if (JSON.stringify(reverted) !== JSON.stringify(before)) problems.push(`after a failed vote the button is ${JSON.stringify(reverted)}, not ${JSON.stringify(before)}`);
+  await idle(page, button).catch(() => {});
+  const reverted = await look(page, button);
+  if (!same(reverted, before) || reverted.disabled) problems.push(`after a failed vote the button is ${JSON.stringify(reverted)}, not ${JSON.stringify(before)}`);
   control.failVotes = false;
   control.voteMs = 0;
   if (await challenges() < 4) problems.push('fewer challenges than votes');
@@ -259,42 +286,68 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
   await page.goto(`${base}/artifacts/${popularId}/`, { waitUntil: 'load' });
   await page.waitForSelector('.oda-actions [data-oda-vote]:not([hidden])', { timeout: 10000 }).catch(() => problems.push('no vote button on an artifact page'));
   if (!(await page.isHidden('[data-oda-hidden-banner]'))) problems.push(`a banner on the page of ${popularId}, which nobody reported`);
+  const page2 = await look(page, '.oda-actions [data-oda-vote]');
+  const truth = { pressed: server.voters.has(popularId) ? 'true' : 'false', text: String(server.state[popularId].votes) };
+  if (!same(page2, truth)) problems.push(`on its page the button of ${popularId} is ${JSON.stringify(page2)}, not the server's ${JSON.stringify(truth)}`);
   await page.context().close();
 }
 
-// 3. A vote, then a reload at once: the POST leaves with keepalive, and the next page shows the vote and finishes it.
-// (a) the token is ready at the click; (b) the challenge is still running at the click (2 s): the POST cannot leave
-// before the reload, the next page sends it
-for (const [label, challengeMs] of [['token ready', 10], ['challenge running', 2000]]) {
-  const { page, posts, control } = await open({ challengeMs });
+// 3. A vote, then a reload at once: the next page shows exactly what the server holds, and sends nothing by itself.
+// (a) the token is ready at the click: the POST leaves with keepalive, the server counts it; (b) the challenge is still
+// running at the click (2 s): no POST leaves, the server holds no vote; (c) the server changes between the vote and
+// the reload (the vote taken back elsewhere, other readers): the page shows the server, not what it sent
+for (const [label, challengeMs, change] of [['token ready', 10, false], ['challenge running', 2000, false], ['server changed', 10, true]]) {
+  const { page, posts, control, server } = await open({ challengeMs });
   control.voteMs = 1500;  // the page is reloaded before the server answers
   const id = built[1];
   const button = `.oda-actions [data-oda-vote="${id}"]`;
   await page.goto(`${base}/artifacts/${id}/`, { waitUntil: 'load' });
   await page.waitForSelector(`${button}:not([hidden])`, { timeout: 10000 }).catch(() => problems.push(`${label}: no vote button`));
   if (challengeMs < 1000) await page.waitForFunction(() => window.odaHost.tokenReady('vote'), null, { timeout: 10000 }).catch(() => problems.push(`${label}: no token at the display`));
-  const before = Number(await page.$eval(button, (b) => b.textContent.trim()));
   await page.click(button);
+  if (challengeMs < 1000) await page.waitForFunction(() => JSON.parse(localStorage.getItem('test-posts') || '[]').length === 1, null, { timeout: 2000 }).catch(() => {});
+  const posted = await page.evaluate(() => JSON.parse(localStorage.getItem('test-posts') || '[]').length);
+  if (change) {
+    await new Promise((ok) => setTimeout(ok, 200));
+    server.voters.delete(id);
+    server.state[id] = { ...server.state[id], votes: 42 };
+  }
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector(`${button}:not([hidden])`, { timeout: 10000 }).catch(() => problems.push(`${label}: no vote button after the reload`));
-  const shown = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
-  if (shown.pressed !== 'true' || shown.text !== String(before + 1)) problems.push(`${label}: after the reload the button is ${JSON.stringify(shown)}, not pressed with ${before + 1}`);
-  await page.waitForFunction(() => !localStorage.getItem('oda-vote-pending'), null, { timeout: 15000 })
-    .catch(() => problems.push(`${label}: the vote is never confirmed after the reload`));
-  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 }).catch(() => {});
-  const after = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
-  if (after.pressed !== 'true' || after.text !== String(before + 1)) problems.push(`${label}: once confirmed the button is ${JSON.stringify(after)}`);
-  const sent = posts.filter((p) => p.path === `/api/artifacts/${id}/vote`);
-  if (!sent.length || !sent.every((p) => p.body.vote === true)) problems.push(`${label}: the server got ${JSON.stringify(sent)}`);
-  const tokens = sent.map((p) => p.body.token);
-  if (new Set(tokens).size !== tokens.length) problems.push(`${label}: a token was sent twice: ${tokens.join(', ')}`);
+  await page.waitForTimeout(challengeMs + 500);  // time for anything the page would send by itself
+  const shown = await look(page, button);
+  const truth = { pressed: server.voters.has(id) ? 'true' : 'false', text: String(server.state[id].votes) };
+  if (!same(shown, truth) || shown.disabled) problems.push(`${label}: after the reload the button is ${JSON.stringify(shown)}, not the server's ${JSON.stringify(truth)}`);
+  const expectedTruth = change ? { pressed: 'false', text: '42' } : challengeMs < 1000 ? { pressed: 'true', text: String(COUNTS[id].votes + 1) } : { pressed: 'false', text: String(COUNTS[id].votes) };
+  if (!same(truth, expectedTruth)) problems.push(`${label}: the server holds ${JSON.stringify(truth)}, not ${JSON.stringify(expectedTruth)}`);
   const recorded = await page.evaluate(() => JSON.parse(localStorage.getItem('test-posts') || '[]'));
-  if (!recorded.length || !recorded.every((p) => p.keepalive)) problems.push(`${label}: a vote sent without keepalive: ${JSON.stringify(recorded)}`);
-  // With the token ready, the page reloaded right after the click sent its vote (the server got it), and the next page
-  // sent it again; with the challenge running, only the next page could
-  if (sent.length !== (challengeMs < 1000 ? 2 : 1) || recorded.length !== sent.length) problems.push(`${label}: ${recorded.length} vote(s) sent, ${sent.length} received`);
-  console.log(`vote then reload (${label}): ${sent.length} POST(s) received, ${recorded.length} sent with keepalive, shown ${after.text}`);
-  if (await page.evaluate(() => JSON.parse(localStorage.getItem('oda-votes') || '[]').length) !== 1) problems.push(`${label}: the vote is not remembered`);
+  const sent = posts.filter((p) => p.path === `/api/artifacts/${id}/vote`);
+  if (recorded.length !== posted || sent.length !== posted) problems.push(`${label}: ${recorded.length} vote(s) sent, ${sent.length} received, ${posted} before the reload: the next page sent a vote by itself`);
+  if (posted !== (challengeMs < 1000 ? 1 : 0)) problems.push(`${label}: ${posted} POST(s) before the reload`);
+  if (!recorded.every((p) => p.keepalive)) problems.push(`${label}: a vote sent without keepalive`);
+  if ((await voteKeys(page)).length) problems.push(`${label}: vote state in localStorage: ${await voteKeys(page)}`);
+  console.log(`vote then reload (${label}): ${sent.length} POST(s), shown ${shown.text} ${shown.pressed === 'true' ? 'pressed' : 'not pressed'} = server`);
+  await page.context().close();
+}
+
+// 4. The vote state of earlier versions in localStorage is removed at load, never shown nor sent
+{
+  const { page, posts } = await open();
+  const id = built[1];
+  await page.goto(`${base}/404.html`, { waitUntil: 'load' }).catch(() => {});
+  await page.evaluate((aid) => {
+    localStorage.setItem('oda-votes', JSON.stringify([aid]));
+    localStorage.setItem('oda-vote-counts', JSON.stringify({ [aid]: [99, Date.now()] }));
+    localStorage.setItem('oda-vote-pending', JSON.stringify({ [aid]: [true, 99, Date.now()] }));
+  }, id);
+  await page.goto(`${base}/artifacts/${id}/`, { waitUntil: 'load' });
+  const button = `.oda-actions [data-oda-vote="${id}"]`;
+  await page.waitForSelector(`${button}:not([hidden])`, { timeout: 10000 }).catch(() => problems.push('old keys: no vote button'));
+  await page.waitForTimeout(500);
+  const shown = await look(page, button);
+  if (shown.pressed !== 'false' || shown.text !== String(COUNTS[id].votes)) problems.push(`old keys: the button is ${JSON.stringify(shown)}, not the server's`);
+  if ((await voteKeys(page)).length) problems.push(`old keys not removed: ${await voteKeys(page)}`);
+  if (posts.some((p) => p.path.endsWith('/vote'))) problems.push('old keys: a vote was sent again');
   await page.context().close();
 }
 

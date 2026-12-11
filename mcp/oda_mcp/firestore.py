@@ -14,7 +14,8 @@ A fingerprint is a salted hash (api.py): no address, no user agent, nothing that
 Each vote or report is ONE atomic commit of two writes: the document of the fingerprint, with the precondition that it
 does not exist yet (or exists, to take a vote back), and the increment of the counter of the artifact. A second vote
 of the same fingerprint fails the precondition and changes nothing: one vote per fingerprint, counters always equal to
-the number of documents.
+the number of documents. Which artifacts a reader voted for (/api/counts, `mine`) is one batchGet of their vote
+documents (their fingerprints are known: one per artifact), never a query on the fingerprint.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ from .store import PUBLISHED, Artifact, StoreUnavailable, Version, VersionConfli
 
 API = "https://firestore.googleapis.com/v1"
 METADATA = "http://metadata.google.internal/computeMetadata/v1"
+
+BATCH_GET = 100  # documents per batchGet
 
 # (method, url, body or None, headers) -> (status, parsed JSON or None)
 Transport = Callable[[str, str, dict | None, dict], tuple[int, Any]]
@@ -266,6 +269,21 @@ class FirestoreRecords:
         if done:
             return True, self._increment_result(answer)
         return False, self._count(artifact_id, "reports")
+
+    def voted(self, fingerprints: dict[str, str]) -> set[str]:
+        """The artifacts whose vote document of the reader exists: one batchGet (by BATCH_GET documents), whatever the
+        number of artifacts, the field `created` only."""
+        names = {self._name("artifacts", aid, "votes", fp): aid for aid, fp in fingerprints.items()}
+        found: set[str] = set()
+        every = list(names)
+        for start in range(0, len(every), BATCH_GET):
+            _, answer = self._call("POST", f"{self.root}:batchGet",
+                                   {"documents": every[start:start + BATCH_GET], "mask": {"fieldPaths": ["created"]}})
+            for item in answer if isinstance(answer, list) else []:
+                name = (item.get("found") or {}).get("name")
+                if name in names:
+                    found.add(names[name])
+        return found
 
     def artifacts(self) -> list[Artifact]:
         mask = "&".join(f"mask.fieldPaths={f}" for f in ("id", "votes", "reports", "moderation", "title", "published_version"))
