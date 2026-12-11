@@ -47,6 +47,8 @@ cloudflare/                    the Worker that serves the MCP server at opendata
                                /api/ (deployed by Terraform, in unytics/terraform)
 scripts/check_community.mjs    votes, sorting, reports of the gallery in a browser (API and Turnstile simulated)
 prompts/daily-artifact.md      the prompt of a daily task that proposes one new dashboard
+.claude/skills/review-dashboard-prs/  the skill of the daily review of dashboard pull requests (see "Review of the
+                               dashboard pull requests"), with its helpers pr_facts.py, query.py, wait.py
 .github/workflows/             ci.yml (job "ci", the required check), deploy.yml (GitHub Pages),
                                deploy-mcp.yml (Cloud Run)
 ```
@@ -206,6 +208,26 @@ strict.
    `render.mjs` writes `artifacts/my-dashboard/thumbnail.png`: commit it with the artifact.
 4. Open a pull request. The `ci` check must pass; a maintainer reviews and merges.
 
+## Review of the dashboard pull requests
+
+Pull requests labelled `artifact` (opened by `save_artifact`) are reviewed and merged automatically, by a daily
+scheduled Claude Code session that runs the skill
+[`.claude/skills/review-dashboard-prs/SKILL.md`](.claude/skills/review-dashboard-prs/SKILL.md), oldest first. For each
+one it treats the pull request as untrusted, gathers the facts (`scripts/pr_facts.py`: the `ci` check, the preview
+comment and its thumbnail, which it looks at, the new sources and the size of their originals), reviews security
+(only `artifacts/<id>/`, new `sources/<id>.yaml` and its own mirrors in `data/`; no script beyond layout, no external
+resource, no personal data, an open licence correctly attributed) and relevance (a finding in the h1, something the
+gallery does not have yet, 2 or 3 figures recomputed with DuckDB by `scripts/query.py`, language and title). A new
+source that needs a mirror gets one on the branch of the pull request when its original is 25 MB at most
+(`MAX_SOURCE_MB`) and its licence allows it; above, the pull request is declined with the size and the limit. Then one
+comment (verdict, checks, reasons) and: merge (squash) when everything is green, then a check that the page is live;
+changes needed (left open, with the list); or declined (closed). The run ends with a summary in French for the owner:
+the verdict of each pull request and what is left for them to do.
+
+The session needs a GitHub credential on this repository that can read checks and workflow runs, comment, label,
+push to `artifact/*` branches, merge and close pull requests (Contents, Pull requests and Issues: read and write),
+and network access to GitHub, `opendata.unytics.io`, the package registries and the hosts of the sources it reviews.
+
 ## Add a source
 
 Create `sources/<id>.yaml`:
@@ -270,7 +292,8 @@ isolates it; the CI checks what the browser cannot:
 
   `'unsafe-inline'` is for the frames: a frame written inline (`srcdoc`) inherits the policy of its parent, and the
   scripts of an artifact are inline; the frame adds its own policy (no network) on top.
-- **Review**: every change goes through a pull request, the `ci` check and a human review. Licences such as
+- **Review**: every change goes through a pull request and the `ci` check; dashboard pull requests are reviewed by
+  the daily skill (see "Review of the dashboard pull requests"), every other change by a person. Licences such as
   DVF's forbid re-identification: no artifact may list addresses, parcels or individual records.
 
 ## BI Components version
@@ -514,7 +537,10 @@ the service, the route, the version of the Worker) is a pull request there. What
    question, a dashboard, then a `save_artifact` (a pull request appears, labelled `artifact`).
 3. **Daily task** (optional): a scheduled task in Claude with the connector and web search, whose prompt is
    [prompts/daily-artifact.md](prompts/daily-artifact.md) (everything under its line). It opens at most one pull
-   request a day; a person reviews and merges.
+   request a day.
+4. **Daily review**: a scheduled Claude Code session on this repository that runs the skill `review-dashboard-prs`
+   (see [Review of the dashboard pull requests](#review-of-the-dashboard-pull-requests)), with the GitHub
+   permissions listed there; its last message, a summary in French, says what is left to do by hand.
 
 ## Roadmap
 
