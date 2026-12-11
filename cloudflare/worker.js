@@ -16,8 +16,10 @@
 // Cloudflare keeps nothing the server answers, but GET /api/counts: a fetch() from a Worker reads through the cache of
 // the zone, under the URL of the service (*.run.app), with the zone's cache rules. Every forwarded request bypasses
 // that cache (NO_EDGE_CACHE) and its answer is sent with Cache-Control: no-store; GET /api/counts alone (the same for
-// everyone, no query string) follows the Cache-Control of the server (60 s: EDGE_CACHE_COUNTS), in the edge and in
-// browsers.
+// everyone, no query string) is kept 60 s at the edge (EDGE_CACHE_COUNTS, set here: the cache rules of the zone do
+// not decide it) and sent to browsers with Cache-Control: no-cache (COUNTS_BROWSER), so that they ask again at each
+// visit and get the copy of the edge. Not max-age=60: the Browser Cache TTL of the zone (2 h, a setting of the zone)
+// raises any lower max-age to 2 h, but it never touches no-cache or no-store.
 
 export const PREFIX = '/mcp';
 // A negative TTL means "do not cache"; it takes precedence over the cache rules of the zone since compatibility
@@ -26,9 +28,11 @@ export const NO_EDGE_CACHE = { cacheEverything: false, cacheTtlByStatus: { '100-
 
 export const API_PREFIX = '/api/';
 export const COUNTS = '/api/counts';
-// Kept at the edge as long as the server says (Cache-Control: public, max-age=60, s-maxage=60); errors are sent with
+// 60 s at the edge for a success, never for an error, whatever the Cache-Control of the server or the rules of the zone;
+// errors are also sent with
 // no-store by the server, so they are never kept
-export const EDGE_CACHE_COUNTS = { cacheEverything: true };
+export const EDGE_CACHE_COUNTS = { cacheEverything: true, cacheTtlByStatus: { '200-299': 60, '300-599': -1 } };
+export const COUNTS_BROWSER = 'no-cache';
 
 export const isServer = (path) => path === PREFIX || path.startsWith(`${PREFIX}/`) || path.startsWith(API_PREFIX);
 export const isCounts = (request, url) => (request.method === 'GET' || request.method === 'HEAD') && url.pathname === COUNTS;
@@ -51,7 +55,7 @@ export default {
     // gives the Worker; the copy of the headers passes it on)
     const response = await fetch(new Request(target, request), { cf: counts ? EDGE_CACHE_COUNTS : NO_EDGE_CACHE });
     const answer = new Response(response.body, response);  // the body is a stream: nothing is read here
-    if (!(counts && response.ok)) answer.headers.set('Cache-Control', 'no-store');
+    answer.headers.set('Cache-Control', counts && response.ok ? COUNTS_BROWSER : 'no-store');
     answer.headers.delete('Expires');
     return answer;
   },
