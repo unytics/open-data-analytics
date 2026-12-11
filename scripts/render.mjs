@@ -5,7 +5,10 @@
 // For each artifact, served from a local server with the Content-Security-Policy of the build, it fails when:
 // - the page, or a worker (DuckDB), logs an error to the console, or throws (CSP violations are errors);
 // - a component ends in state "error" or "empty", or is still loading after --timeout seconds;
-// - a <score-card> shows no figure.
+// - a <score-card> shows no figure;
+// - light and dark (scripts/theme_check.mjs): rendered a second time in a browser that prefers dark, the page must be
+//   light (its background and its first card), then dark after a click on the light/dark button, and the choice must
+//   hold when the page is loaded again.
 // Then it captures 1200x750, reduced to 600x375, into artifacts/<id>/thumbnail.png and _site/artifacts/<id>/.
 // --no-fail (deploy): report the failures but exit 0 and keep the previous thumbnail of a failing artifact, so
 // that an outage of one upstream source does not block the publication of the gallery.
@@ -15,6 +18,7 @@ import { createServer } from 'node:http';
 import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { THEME_CHECK, checkThemeSwitch, themeProblems } from './theme_check.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -66,9 +70,9 @@ async function shrink(browser, png) {
   return Buffer.from(dataUrl.split(',')[1], 'base64');
 }
 
-async function renderOne(browser, base, id) {
+async function renderOne(browser, base, id, colorScheme = 'light') {
   const problems = [];
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 750 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'Europe/Paris' });
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 750 }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'Europe/Paris', colorScheme });
   const page = await ctx.newPage();
   const onConsole = where => msg => { if (msg.type() === 'error') problems.push(`console error${where}: ${msg.text().slice(0, 400)}`); };
   page.on('console', onConsole(''));
@@ -94,9 +98,22 @@ async function renderOne(browser, base, id) {
     const value = text.replace(title, '');
     if (!/\d/.test(value)) problems.push(`<score-card> "${title}" shows no figure: "${text.slice(0, 80)}"`);
   }
-  await page.waitForTimeout(1500); // let the charts finish their animation
+  if (colorScheme === 'light') {
+    problems.push(...themeProblems(await page.evaluate(THEME_CHECK), 'light'));
+  } else {
+    problems.push(...await checkThemeSwitch(page, undefined, id));
+    // The choice holds on the next visit (check_site.mjs checks it across the pages of the gallery)
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForTimeout(500);
+    const again = await page.evaluate(THEME_CHECK);
+    if (again.theme !== 'dark') problems.push(`the choice of dark is lost on reload (data-theme="${again.theme}")`);
+    problems.push(...themeProblems(again, 'dark', 'after a reload'));
+  }
   let thumb = null;
-  if (!problems.length) thumb = await shrink(browser, await page.screenshot({ type: 'png' }));
+  if (!problems.length && colorScheme === 'light') {
+    await page.waitForTimeout(1500); // let the charts finish their animation
+    thumb = await shrink(browser, await page.screenshot({ type: 'png' }));
+  }
   await ctx.close();
   return { id, ms, components: states.length, problems, thumb };
 }
@@ -115,6 +132,15 @@ for (const id of artifacts) {
   for (let attempt = 1; r.problems.length && attempt <= RETRIES; attempt++) {
     console.log(`retry ${id}: ${r.problems[0]}`);
     r = await renderOne(browser, base, id);
+  }
+  if (!r.problems.length) {
+    // In a browser that prefers dark: light by default, dark after the switch, page and components together
+    let dark = await renderOne(browser, base, id, 'dark');
+    for (let attempt = 1; dark.problems.length && attempt <= RETRIES; attempt++) {
+      console.log(`retry ${id} (browser in dark mode): ${dark.problems[0]}`);
+      dark = await renderOne(browser, base, id, 'dark');
+    }
+    r.problems.push(...dark.problems.map((p) => `browser in dark mode: ${p}`));
   }
   if (r.problems.length) {
     failed++;

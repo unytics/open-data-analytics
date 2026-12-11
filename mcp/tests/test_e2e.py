@@ -1,0 +1,118 @@
+"""End to end, over HTTP: the server runs (uvicorn), a client of FastMCP calls search_sources, query, run_queries and
+save_artifact (on a fake GitHub). Then the same HTML is drawn on both sides, in Chromium:
+
+- the gallery version save_artifact wrote, built into a site and rendered by scripts/render.mjs (DuckDB-WASM in
+  the page, under the Content-Security-Policy of the gallery);
+- the Claude version (no source tag), with a fake window.claude whose connector calls run_queries of this server
+  (claude_render.mjs).
+
+The browser part needs `npm ci` and `npx playwright install chromium` at the root of the repository (CI does both);
+without them it is skipped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+import uvicorn
+from conftest import CO2_BODY, FakeWriter, page
+from fastmcp import Client
+
+from oda_mcp.server import create_app
+
+ROOT = Path(__file__).resolve().parents[2]
+BROWSER = (ROOT / "node_modules" / "playwright").exists() and shutil.which("node")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def running(settings):
+    port = free_port()
+    settings = replace(settings, public_url=f"http://127.0.0.1:{port}/mcp")
+    writer = FakeWriter()
+    server = uvicorn.Server(uvicorn.Config(create_app(settings, writer=writer), host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield settings.public_url, writer
+    server.should_exit = True
+    thread.join(10)
+
+
+HTML = page(CO2_BODY)
+
+
+def test_search_query_run_queries_save_artifact_then_both_renders(running, tmp_path):
+    url, writer = running
+
+    async def conversation():
+        async with Client(url) as client:
+            found = (await client.call_tool("search_sources", {"text": "co2 emissions"})).structured_content["sources"]
+            assert any(s["table"] == "owid_co2" for s in found)
+            rows = (await client.call_tool("query", {"sql": "select max(co2) from owid_co2 where country = 'World' and year = 2025"})).structured_content["rows"]
+            assert rows[0][0] > 30_000
+            reference = (await client.call_tool("bi_components_reference", {})).content[0].text
+            assert "owid_co2" in reference and "<source-view" in reference
+            answers = (await client.call_tool("run_queries", {"queries": {"a": {
+                "mode": "table", "table": "world", "metrics": ["max(case when year = 2025 then co2 end)"],
+                "view": {"sql": "select * from owid_co2 where country = 'World'"}}}})).structured_content["answers"]
+            assert answers["a"]["rows"][0]["max(case when year = 2025 then co2 end)"] == pytest.approx(rows[0][0])
+            saved = await client.call_tool("save_artifact", {
+                "title": "World CO2 emissions", "description": "The emissions of the world and of the largest emitters, from Our World in Data.",
+                "html": HTML, "sources": ["owid-co2"], "tags": ["climate"]})
+            return saved.structured_content
+
+    saved = asyncio.run(conversation())
+    assert saved["pull_request"].endswith("/pull/1") and not writer.pull_requests[0]["merged"]
+    files = writer.branches[saved["branch"]]["files"]
+
+    # The health route, as the deploy checks it
+    import urllib.request
+    with urllib.request.urlopen(url + "/health") as response:
+        assert b'"ok":true' in response.read()
+
+    if not BROWSER:
+        pytest.skip("no node_modules/playwright: npm ci && npx playwright install chromium")
+
+    # The gallery version: the repository with the files of the pull request, built and rendered
+    copy = tmp_path / "repo"
+    for name in ("scripts", "sources", "data", "artifacts"):
+        shutil.copytree(ROOT / name, copy / name)
+    (copy / "node_modules").symlink_to(ROOT / "node_modules")
+    shutil.copy(ROOT / "package.json", copy / "package.json")
+    for path, text in files.items():
+        (copy / path).parent.mkdir(parents=True, exist_ok=True)
+        (copy / path).write_text(text, encoding="utf-8")
+    env = {**os.environ}
+    subprocess.run([sys.executable, "scripts/validate.py"], cwd=copy, check=True)
+    subprocess.run([sys.executable, "scripts/build_site.py"], cwd=copy, check=True)
+    gallery = subprocess.run(["node", "scripts/render.mjs", "--only", saved["artifact_id"], "--retries", "0"], cwd=copy,
+                             env=env, capture_output=True, text=True, timeout=240)
+    assert gallery.returncode == 0, gallery.stdout + gallery.stderr
+    assert (copy / "artifacts" / saved["artifact_id"] / "thumbnail.png").exists()
+
+    # The Claude version: the HTML as written, its queries answered by run_queries of this server
+    claude_html = tmp_path / "claude.html"
+    claude_html.write_text(HTML, encoding="utf-8")
+    claude = subprocess.run(["node", str(ROOT / "mcp" / "tests" / "claude_render.mjs"), "--html", str(claude_html), "--mcp", url,
+                             "--screenshot", str(tmp_path / "claude.png")], cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
+    assert claude.returncode == 0, claude.stdout + claude.stderr
+    assert '"calls"' in claude.stdout

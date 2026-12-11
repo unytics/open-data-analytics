@@ -1,0 +1,353 @@
+"""The MCP server of Open Data Analytics: FastMCP over streamable HTTP, served at PUBLIC_URL (/mcp).
+
+Five tools:
+- search_sources (model): the catalog of the gallery (sources/*.yaml);
+- query (model): DuckDB on the server, on the tables of the catalog and on public https files;
+- bi_components_reference (model): the tags of BI Components and the rules of a page of the gallery. A tool rather
+  than a resource: a model calls a tool when it needs it, while clients only read a resource the person attaches;
+  and the reference is too long (about 18,000 characters) for the instructions of the server;
+- run_queries (the dashboards of Claude artifacts, not the model): the queries of BI Components, `{id: QuerySpec}`
+  -> structuredContent {answers}, as src/connectors/claude-mcp.js of BI Components expects;
+- save_artifact (model, only when the person asks): opens a pull request with the page of the gallery.
+
+    uvicorn oda_mcp.server:app --app-dir mcp --port 8080        # http://localhost:8080/mcp
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import logging
+import re
+from typing import Annotated, Any
+
+from bi_components import validate_dashboard
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_http_request
+from fastmcp.tools.base import ToolResult
+from mcp.types import TextContent, ToolAnnotations
+from pydantic import Field
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Mount, Route
+
+from . import gallery
+from .config import Settings, from_env
+from .engine import Engine, Refused
+from .fetch import Fetcher, FetchError
+from .github import GitHubError, GitHubWriter
+from .limits import ALL, Limiter, RateLimited, client_address
+from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
+from .texts import CONNECTOR, describe_source, instructions, reference
+
+log = logging.getLogger("oda_mcp")
+MAX_HTML = 200_000
+NEEDS_MIRROR = "needs-mirror"
+MIRROR_ERRORS = ("needs mirror: ",)
+
+
+def _text(value: str) -> list[TextContent]:
+    return [TextContent(type="text", text=value)]
+
+
+def refused(message: str) -> ToolResult:
+    return ToolResult(content=_text(message), is_error=True)
+
+
+def caller() -> str:
+    try:
+        request = get_http_request()
+    except RuntimeError:
+        return "local"
+    return client_address(dict(request.headers), request.client.host if request.client else None)
+
+
+def create_server(settings: Settings, *, repo: Repository | None = None, writer: GitHubWriter | None = None,
+                  fetcher: Fetcher | None = None) -> FastMCP:
+    repo = repo or Repository()
+    fetcher = fetcher or Fetcher(settings.cache_dir, max_bytes=settings.max_download_bytes, timeout=settings.download_timeout_s,
+                                 ttl=settings.cache_ttl_s, max_cache_bytes=settings.max_cache_bytes)
+    engine = Engine(settings, repo, fetcher)
+    limiter = Limiter()
+    site = settings.site_origin
+
+    def limit(kind: str, per_address: int, window_s: float, every_address: int | None = None) -> None:
+        limiter.hit(kind, caller(), per_address, window_s)
+        if every_address:
+            limiter.hit(kind, ALL, every_address, window_s)
+
+    mcp = FastMCP("open-data-analytics", version="1.0.0", instructions=instructions(site))
+    read_only = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+
+    @mcp.tool(title="Search the catalog of open data", annotations=read_only)
+    def search_sources(
+        text: Annotated[str, Field(description="Words of the topic: 'CO2 emissions', 'électricité', 'earthquakes', a publisher. Empty: the whole catalog")] = "",
+    ) -> ToolResult:
+        """Searches the catalog of the gallery: curated open datasets, each with its table name for query and for
+        dashboards, its columns (with units), licence, attribution, original URL and the dashboards that use it.
+        Call it first for any question on data. When nothing fits, look for an open dataset on the internet and read
+        it with query by its https URL."""
+        try:
+            limit("search_sources", settings.search_per_minute, 60)
+        except RateLimited as error:
+            return refused(str(error))
+        found = [describe_source(repo, sid, source, site) for sid, source in repo.search(text)]
+        note = (f"{len(found)} source(s). Read a table with query: select ... from <table>."
+                if found else "No source of the catalog matches: look for an open dataset on the internet, then read it with query by its https URL.")
+        return ToolResult(content=_text(json.dumps(found, ensure_ascii=False, default=str) + "\n" + note),
+                          structured_content={"sources": found})
+
+    @mcp.tool(title="Query data with DuckDB", annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+    def query(
+        sql: Annotated[str, Field(description="One DuckDB query: SELECT/WITH/FROM/DESCRIBE/SUMMARIZE. Tables of the catalog by table name (owid_co2); a public file by its https URL: read_csv_auto('https://...'), read_parquet('https://...'), read_json_auto('https://...')")],
+    ) -> ToolResult:
+        """Runs one read-only DuckDB query on the server and returns its columns and at most 500 rows. Reads the tables
+        of the catalog (search_sources) and public https files (200 MB at most, downloaded by the server). Start with
+        DESCRIBE or a few rows, then aggregate: the rows are for you to read, not to copy into a page."""
+        try:
+            limit("query", settings.query_per_minute, 60, settings.query_per_minute * 30)
+            if "://" in (sql or ""):
+                limit("download", settings.downloads_per_hour, 3600)
+            result = engine.query(sql)
+        except (Refused, FetchError, RateLimited) as error:
+            return refused(f"query refused: {str(error)[:800]}")
+        note = (f"{result['row_count']} row(s)" + (" (truncated: aggregate more or add a limit)" if result["truncated"] else "")
+                + f", {result['elapsed_ms']} ms.")
+        return ToolResult(content=_text(json.dumps(result, ensure_ascii=False, default=str) + "\n" + note), structured_content=result)
+
+    @mcp.tool(title="How to write a dashboard of the gallery", annotations=read_only)
+    def bi_components_reference() -> str:
+        """Read this before writing a dashboard (a Claude artifact) with BI Components: the tags and attributes, the
+        rules of a page of the gallery (the same HTML in Claude and in the gallery), and the tables of the catalog
+        with their columns."""
+        return reference(repo, engine.capabilities())
+
+    @mcp.tool(title="Run the queries of a dashboard", annotations=read_only)
+    def run_queries(
+        queries: Annotated[dict[str, Any], Field(description="{ id: query }: the queries of the components of a dashboard")],
+    ) -> ToolResult:
+        """Called by the dashboards themselves (a Claude artifact written with BI Components), not by the model: to
+        read data, call query. Answers each query of a batch: structuredContent { answers: { id: { rows, meta } |
+        { error } } }."""
+        try:
+            limit("run_queries", settings.run_queries_per_minute, 60, settings.run_queries_per_minute * 20)
+            answers = engine.run_queries(queries)
+        except (Refused, RateLimited) as error:
+            return refused(str(error))
+        failed = sum(1 for answer in answers.values() if "error" in answer)
+        return ToolResult(content=_text(f"{len(answers) - failed} queries answered, {failed} refused."),
+                          structured_content={"answers": answers})
+
+    @mcp.tool(
+        title="Publish a dashboard in the gallery (pull request)",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    )
+    def save_artifact(
+        title: Annotated[str, Field(description="The title of the dashboard in the gallery (120 characters at most)")],
+        description: Annotated[str, Field(description="Two or three sentences: what it shows, from which data (500 characters at most)")],
+        html: Annotated[str, Field(description="The same HTML as the Claude artifact: a whole document, its script line, no source tag")],
+        sources: Annotated[list[str], Field(description="The ids of the sources it reads (search_sources), those of new_sources included")] = [],  # noqa: B006
+        new_sources: Annotated[list[dict[str, Any]], Field(description="Sources to add to the catalog, each the whole YAML of sources/<id>.yaml as an object with its id: id, title, description, publisher, homepage, original_url, format, cors, size, licence, licence_url, attribution, update_frequency, tags, columns [{name, type, description}], notes")] = [],  # noqa: B006
+        artifact_id: Annotated[str | None, Field(description="The id of a dashboard of the gallery to update; or the id of a new one (lowercase, dashes). Default: from the title")] = None,
+        tags: Annotated[list[str], Field(description="A few lowercase topics: energy, climate...")] = [],  # noqa: B006
+    ) -> ToolResult:
+        """Call only when the person asks to publish the dashboard in the public gallery. Checks the page with the
+        rules of the gallery, adds the <source-table> elements the gallery needs, and opens a pull request on GitHub
+        (a maintainer reviews and merges it; nothing is published before). Updating a dashboard opens a new pull
+        request. Answers the address of the pull request and the future address of the page."""
+        try:
+            limit("save_artifact", settings.save_per_hour, 3600)
+            limiter.hit("save_artifact", ALL, settings.save_per_day_all, 86_400)
+        except RateLimited as error:
+            return refused(str(error))
+        if writer is None:
+            return refused("save_artifact is not configured on this server (no GitHub token): the page cannot be published from here. "
+                           "Give the person the HTML, and the steps of README.md of github.com/" + settings.repository)
+        try:
+            return ToolResult(**_save(settings, repo, writer, fetcher, engine, title=title, description=description, html=html,
+                                      sources=sources, new_sources=new_sources, artifact_id=artifact_id, tags=tags))
+        except ValueError as error:
+            return refused(f"The dashboard was not published. Fix this and call save_artifact again:\n{error}")
+        except GitHubError as error:
+            log.warning("save_artifact: %s", error)
+            return refused(f"GitHub refused the pull request: {error}")
+
+    return mcp
+
+
+def _save(settings: Settings, repo: Repository, writer: GitHubWriter, fetcher: Fetcher, engine: Engine, *, title: str,
+          description: str, html: str, sources: list[str], new_sources: list[dict], artifact_id: str | None,
+          tags: list[str]) -> dict:
+    """The files of the pull request, checked, then the pull request. Raises ValueError with what to fix."""
+    title = (title or "").strip()
+    description = " ".join((description or "").split())
+    if not title or not description:
+        raise ValueError("title and description are required.")
+    if not isinstance(html, str) or not html.strip() or len(html) > MAX_HTML:
+        raise ValueError(f"html is the whole page, of at most {MAX_HTML} characters.")
+    problems = gallery.source_problems(html)
+    if problems:
+        raise ValueError("\n".join(problems))
+    lang = gallery.page_lang(html)
+    tags = [t for t in (tags or []) if isinstance(t, str) and re.fullmatch(r"[a-z0-9-]{1,30}", t)][:8]
+
+    # New sources: their YAML, checked as the CI checks it; and whether browsers can read them as they are
+    added: dict[str, dict] = {}
+    needs_mirror: dict[str, str] = {}
+    for given in new_sources or []:
+        if not isinstance(given, dict):
+            raise ValueError("Each item of new_sources is an object: the YAML of sources/<id>.yaml with its id.")
+        source = dict(given)
+        sid = str(source.pop("id", "") or "")
+        if not ID_RE.match(sid):
+            raise ValueError(f"new_sources: id {sid!r} must be lowercase words joined by dashes.")
+        if sid in repo.sources:
+            raise ValueError(f"new_sources: {sid} is already in the catalog: list it in sources instead.")
+        for key in ("mirror", "mirror_sql", "mirror_refreshed"):
+            if key in source:
+                raise ValueError(f"new_sources: {sid}: {key} is written by a maintainer, not by save_artifact.")
+        unknown = set(source) - set(SOURCE_FIELDS)
+        if unknown:
+            raise ValueError(f"new_sources: {sid}: unknown field(s) {', '.join(sorted(unknown))}.")
+        reason = _browser_readable(settings, fetcher, source)
+        source["cors"] = reason is None or not reason.startswith("no CORS")
+        if reason:
+            needs_mirror[sid] = reason
+        errors = [e for e in check_source(sid, source) if not any(m in e for m in MIRROR_ERRORS)]
+        if errors:
+            raise ValueError("\n".join(errors))
+        added[sid] = source
+    every = {**repo.sources, **added}
+
+    # The sources it reads: those listed, and the tables its components and views name
+    named = gallery.tables_used(html)
+    view_sql = " ".join(re.findall(r"<source-view\b[^>]*>(.*?)</source-view>", html, re.S | re.I))
+    words = set(re.findall(r"[A-Za-z_][\w]*", view_sql))
+    tables = {table_name(sid): sid for sid in every}
+    sids = list(dict.fromkeys([*(sources or []), *(tables[t] for t in sorted((named | words) & set(tables)))]))
+    for sid in sids:
+        if sid not in every:
+            raise ValueError(f"sources: {sid} is not in the catalog (search_sources) nor in new_sources.")
+    if not sids:
+        raise ValueError('The page reads no table of the catalog: table="<table>" on its components, or a <source-view> on them.')
+    for sid in added:
+        if sid not in sids:
+            raise ValueError(f"new_sources: {sid} is not read by the page.")
+
+    # The id, and whether it updates a page of the gallery
+    aid = (artifact_id or gallery.slug(title)).strip()
+    if not ID_RE.match(aid) or len(aid) > 60:
+        raise ValueError(f"artifact_id {aid!r}: lowercase words joined by dashes, 60 characters at most.")
+    existing = writer.read_file(f"artifacts/{aid}/meta.yaml", settings.base_branch)
+    if existing is not None and not artifact_id:
+        raise ValueError(f"The gallery already has a dashboard {aid}: give artifact_id=\"{aid}\" to update it, or another artifact_id for a new one.")
+    created = None
+    if existing is not None:
+        import yaml
+        created = (yaml.safe_load(existing) or {}).get("created")
+    meta = gallery.make_meta(aid, title, description, lang or "", sids, tags,
+                             created if isinstance(created, dt.date) else None)
+
+    page = gallery.gallery_html(html, every, sids)
+    errors = check_artifact(aid, meta, page, every, repo.tags)
+    # The queries of the page as the server will answer them in Claude: the same checks as BI Components
+    checked = validate_dashboard(html, setup="sandbox", capabilities=engine.capabilities(added))
+    errors += [f"line {e.get('line')}: {e['message']}" if e.get("line") else e["message"] for e in checked["errors"]]
+    if errors:
+        raise ValueError("\n".join(errors))
+
+    files = {f"artifacts/{aid}/index.html": page, f"artifacts/{aid}/meta.yaml": gallery.meta_yaml(meta)}
+    for sid, source in added.items():
+        files[f"sources/{sid}.yaml"] = gallery.source_yaml(source)
+    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:7]
+    branch = f"artifact/{aid}-{digest}"
+    verb = "Update" if existing is not None else "Add"
+    pr = writer.find_pull_request(branch)
+    if pr is None:
+        if writer.branch_sha(branch) is None:
+            writer.create_branch_with_files(branch, settings.base_branch, files,
+                                            f"{verb} the dashboard {aid}: {title}\n\nOpened by save_artifact of the MCP server.")
+        pr_title = f"{verb} dashboard: {title}" + (" [needs mirror]" if needs_mirror else "")
+        labels = ["artifact", *([NEEDS_MIRROR] if needs_mirror else [])]
+        pr = writer.open_pull_request(branch, settings.base_branch, pr_title, _pr_body(settings, aid, meta, every, added, needs_mirror, files), labels)
+    url = f"{settings.site_origin}/artifacts/{aid}/"
+    summary = (f"Pull request opened: {pr['html_url']}. Once a maintainer merges it, the dashboard will be at {url}."
+               + (f" It needs a mirror first: {'; '.join(f'{k}: {v}' for k, v in needs_mirror.items())}." if needs_mirror else ""))
+    return {"content": _text(summary), "structured_content": {
+        "pull_request": pr["html_url"], "number": pr.get("number"), "branch": branch, "artifact_id": aid,
+        "gallery_url": url, "update": existing is not None, "needs_mirror": needs_mirror, "files": sorted(files)}}
+
+
+def _browser_readable(settings: Settings, fetcher: Fetcher, source: dict) -> str | None:
+    """Why browsers cannot read the original as it is (a mirror is then needed), or None."""
+    if source.get("format") == "csv.gz":
+        return "csv.gz cannot be read by BI Components in the browser"
+    url = source.get("original_url")
+    if not isinstance(url, str):
+        return None  # check_source says it is missing
+    try:
+        headers = fetcher.head(url, origin=settings.site_origin)
+    except FetchError as error:
+        raise ValueError(f"new_sources: {url[:120]}: {error}") from None
+    allowed = headers.get("access-control-allow-origin", "")
+    if allowed not in ("*", settings.site_origin):
+        return "no CORS header for the gallery: browsers cannot read the original"
+    size = headers.get("content-length")
+    if size and size.isdigit() and int(size) > settings.light_source_bytes:
+        return f"the original is {int(size) / 1e6:.0f} MB: too heavy for each visit"
+    return None
+
+
+def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict, needs_mirror: dict, files: dict) -> str:
+    lines = [
+        f"**{meta['title']}**", "", meta["description"], "",
+        f"- Page, once merged: {settings.site_origin}/artifacts/{aid}/",
+        f"- Language: {meta['lang']}; BI Components {BI_COMPONENTS_VERSION}",
+        "- Sources:",
+        *(f"  - `{sid}`{' (new)' if sid in added else ''}: {every[sid].get('title')} ({every[sid].get('publisher')}), "
+          f"{every[sid].get('licence')}, {every[sid].get('original_url')}" for sid in meta["sources"]),
+        "", "Files: " + ", ".join(f"`{f}`" for f in sorted(files)), "",
+    ]
+    if needs_mirror:
+        lines += ["### Needs a mirror", "",
+                  *(f"- `{sid}`: {reason}. Add `data/{sid}.parquet` with `mirror_sql` (scripts/refresh_mirrors.py) before merging; the `ci` check fails until then." for sid, reason in needs_mirror.items()), ""]
+    lines += [
+        "### Review", "",
+        "- [ ] The figures are right, and the title says what the data show",
+        "- [ ] Licences and attribution respected (no individual records, addresses or parcels)",
+        "- [ ] `ci` green: rules of the gallery, rendering in Chromium, thumbnail (download it from the run and commit it, or let the deploy capture it)",
+        "",
+        f"Opened by `save_artifact` of the MCP server of the gallery ({settings.public_url}), from a conversation with Claude. "
+        "Nothing is merged automatically.",
+    ]
+    return "\n".join(lines)
+
+
+def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
+    settings = settings or from_env()
+    writer = kwargs.pop("writer", None)
+    if writer is None and settings.github_token:
+        writer = GitHubWriter.from_token(settings.github_token, settings.repository)
+    mcp = create_server(settings, writer=writer, **kwargs)
+    mcp_app = mcp.http_app(path=settings.mcp_path, stateless_http=True, json_response=True)
+
+    async def health(_: Request) -> JSONResponse:
+        return JSONResponse({"ok": True, "bi_components": BI_COMPONENTS_VERSION, "save_artifact": writer is not None},
+                            headers={"Cache-Control": "no-store"})
+
+    return Starlette(
+        routes=[Route("/healthz", health), Route(f"{settings.mcp_path}/health", health), Mount("/", app=mcp_app)],
+        lifespan=mcp_app.lifespan,
+    )
+
+
+def __getattr__(name: str) -> Any:  # `uvicorn oda_mcp.server:app` builds the app from the environment
+    if name == "app":
+        logging.basicConfig(level=logging.INFO)
+        return create_app()
+    raise AttributeError(name)
+
+
+__all__ = ["create_app", "create_server", "CONNECTOR"]

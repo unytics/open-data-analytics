@@ -1,6 +1,8 @@
 # Checks every pull request and every push: the catalog and the artifacts validate, the tests pass, every
-# artifact renders in Chromium under its Content-Security-Policy without error, and the site builds with its
-# search index. The job is named "ci": it is the required status check of the main branch.
+# artifact renders in Chromium under its Content-Security-Policy without error (light by default, dark after the
+# switch), the site builds with its search index, and the MCP server (mcp/) passes its tests, end to end included,
+# with its Docker image and the routing of its Cloudflare Worker. The job is named "ci": it is the required status
+# check of the main branch. Nothing here deploys: see deploy.yml, deploy-mcp.yml and deploy-worker.yml.
 name: ci
 
 on:
@@ -34,13 +36,19 @@ jobs:
           cache: npm
       - name: Install
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements.txt -r mcp/requirements.txt
           npm ci
           npx playwright install --with-deps chromium
       - name: Validate the catalog and the artifacts
         run: python scripts/validate.py
       - name: Tests
         run: python -m pytest -q
+      - name: Tests of the MCP server (tools, guards, save_artifact on a fake GitHub, end to end in Chromium)
+        run: python -m pytest -q mcp/tests
+      - name: Routing of the Cloudflare Worker (opendata.unytics.io/mcp)
+        run: node --test tests/worker.test.mjs
+      - name: Docker image of the MCP server
+        run: docker build -q -f mcp/Dockerfile -t opendata-mcp:ci .
       - name: Build the site
         run: python scripts/build_site.py
       - name: Render every artifact (fails on any error) and capture the thumbnails

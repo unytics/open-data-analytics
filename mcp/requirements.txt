@@ -1,0 +1,12 @@
+# The MCP server (mcp/). Install from the root of the repository: pip install -r mcp/requirements.txt
+# FastMCP is pinned: its major versions follow the MCP SDK for Python, which renames fields.
+fastmcp==4.2.8
+uvicorn==0.56.0
+duckdb==2.0.1
+pyyaml==6.0.3
+sqlglot==30.40.0
+# The Python package of BI Components: answer_batch, validate_spec, compile_sql, views (check_view),
+# validate_dashboard and the reference of the tags. Same exact version as BI_COMPONENTS_VERSION (scripts/catalog.py):
+# scripts/bump_bi_components.py reminds it.
+bi-components[yaml,sqlglot]==1.13.0
+pytest==9.1.1

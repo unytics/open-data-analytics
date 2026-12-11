@@ -1,0 +1,7 @@
+.git
+node_modules
+_site
+.cache
+**/__pycache__
+**/.pytest_cache
+**/thumbnail.png

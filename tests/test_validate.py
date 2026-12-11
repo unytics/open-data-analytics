@@ -73,6 +73,40 @@ def test_unsafe_head_is_refused(head, expected):
     assert any(expected in e for e in errors(page(head=head))), errors(page(head=head))
 
 
+@pytest.mark.parametrize("css, expected", [
+    ("body{color:#14181f;background:#fff}", "sets color on body"),
+    ("html,body{background-color:white}", "sets background-color on html"),
+    (":root{color:black}", "sets color on :root"),
+    ("@media (min-width:600px){body.page{background:#fafafa}}", "sets background on body.page"),
+    ("body{font-family:Georgia,serif}", "sets font-family on body"),
+    ("/* x */ body { margin:0; font: 16px Inter }", "sets font on body"),
+])
+def test_page_colours_and_fonts_are_refused(css, expected):
+    html = page(head=f"<style>{css}</style>")
+    assert any(expected in e for e in errors(html)), errors(html)
+
+
+def test_page_colours_in_a_style_attribute_are_refused():
+    html = page().replace("<body>", '<body style="background:#fff">')
+    assert any("sets background on body" in e for e in errors(html)), errors(html)
+
+
+@pytest.mark.parametrize("old, new", [
+    ('<html lang="en">', '<html lang="en" data-theme="dark">'),
+    ("<body>", '<body data-theme="light">'),
+])
+def test_a_page_cannot_set_its_own_theme(old, new):
+    html = page().replace(old, new)
+    assert html != page()
+    assert any("data-theme is not allowed" in e for e in errors(html)), errors(html)
+
+
+def test_typography_and_relative_colours_are_allowed():
+    css = ("body{margin:0;padding:24px}h1{font-size:30px}.note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,"
+           "transparent)}p.body{color:var(--bic-muted)}")
+    assert errors(page(head=f"<style>{css}</style>")) == []
+
+
 def test_inline_script_content_is_refused():
     html = page(script=f'<script src="{BI_COMPONENTS_SCRIPT}">alert(1)</script>')
     assert any("inline scripts" in e for e in errors(html))
