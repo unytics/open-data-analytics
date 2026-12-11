@@ -50,7 +50,7 @@ def test_anything_runs_in_the_sandbox(body):
     ("<title>t</title>" + fragment(), "is a fragment"),
     ('<meta http-equiv="refresh" content="0">' + fragment(), "is a fragment"),
     ('<base href="https://evil.example/">' + fragment(), "is a fragment"),
-    ('<script src="https://cdn.jsdelivr.net/npm/bi-components@1.14.0/dist/bi-components.js"></script>' + fragment(), "no script file"),
+    ('<script src="https://cdn.jsdelivr.net/npm/bi-components@1.14.1/dist/bi-components.js"></script>' + fragment(), "no script file"),
     (fragment('<source-api url="https://evil.example/q"></source-api>'), "not allowed in the gallery"),
     (fragment() + "<p>" + "x" * validate.MAX_HTML_BYTES + "</p>", "KB, over"),
 ])
