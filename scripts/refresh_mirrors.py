@@ -1,4 +1,5 @@
-"""Rebuild the Parquet mirrors of data/ from the original files of the catalog.
+"""Rebuild the Parquet mirrors of data/ from the original files of the catalog (run by hand: no workflow
+commits data, to keep the Git history small; mirrors will move to an object storage bucket later).
 
 For each source with a `mirror`, download `original_url`, run `mirror_sql` on it with DuckDB ({input} is the
 downloaded file) and write data/<source-id>.parquet. The file is only replaced, and `mirror_refreshed` only

@@ -7,8 +7,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Pull requests opened by workflows (refresh-mirrors.yml) do not trigger pull_request: that workflow starts
-  # this one on its branch instead, so that the "ci" check exists on the head commit of its pull request.
+  # By hand, on any branch (for instance one pushed by a workflow, whose pull request triggers nothing).
   workflow_dispatch:
 
 permissions:

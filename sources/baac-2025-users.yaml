@@ -16,13 +16,9 @@ update_frequency: yearly
 tags: [transport, road-safety, france]
 columns:
   - {name: Num_Acc, type: BIGINT, description: Accident identifier}
-  - {name: catu, type: INTEGER, description: "1 driver, 2 passenger, 3 pedestrian"}
-  - {name: grav, type: INTEGER, description: "1 unharmed, 2 killed, 3 hospitalised, 4 slightly injured"}
-  - {name: sexe, type: INTEGER, description: "1 male, 2 female"}
-  - {name: an_nais, type: INTEGER, description: Year of birth}
-mirror: data/baac-2025-users.parquet
-mirror_sql: |
-  select Num_Acc, catu::int as catu, grav::int as grav, sexe::int as sexe, an_nais::int as an_nais
-  from read_csv('{input}', delim = ';', header = true)
-  order by Num_Acc, catu, grav, sexe, an_nais
-mirror_refreshed: 2026-12-11
+  - {name: catu, type: BIGINT, description: "1 driver, 2 passenger, 3 pedestrian"}
+  - {name: grav, type: BIGINT, description: "1 unharmed, 2 killed, 3 hospitalised, 4 slightly injured"}
+  - {name: sexe, type: BIGINT, description: "1 male, 2 female"}
+  - {name: an_nais, type: BIGINT, description: Year of birth}
+notes: >-
+  Semicolon-separated CSV, read directly (CORS open, sent gzipped: about 1.6 MB in transfer). Write format="csv".

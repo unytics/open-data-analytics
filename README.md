@@ -15,14 +15,14 @@ artifacts/<id>/index.html      the dashboard: HTML + BI Components tags
 artifacts/<id>/meta.yaml       id, title, description, lang, sources, created, tags
 artifacts/<id>/thumbnail.png   600x375 capture (made by scripts/render.mjs)
 sources/<id>.yaml              one open dataset: publisher, licence, attribution, URL, columns, mirror
-data/<source-id>.parquet       small mirror of a source, when the original is too big or unreadable by browsers
+data/<source-id>.parquet       small mirror of a source, only when browsers cannot read the original
 scripts/validate.py            schema of meta.yaml and sources, HTML allowlist of the artifacts
 scripts/build_site.py          builds _site/: gallery, source pages, artifacts with their CSP and footer
 scripts/render.mjs             renders each artifact in Chromium, fails on any error, captures thumbnails
 scripts/check_site.mjs         smoke test of the built gallery, search and source pages
-scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB
+scripts/refresh_mirrors.py     rebuilds data/ from original_url + mirror_sql with DuckDB (run by hand)
 tests/                         pytest: allowlist, schemas, build
-.github/workflows/             ci.yml (job "ci"), deploy.yml (GitHub Pages), refresh-mirrors.yml (weekly)
+.github/workflows/             ci.yml (job "ci", the required check), deploy.yml (GitHub Pages)
 ```
 
 ### Languages
@@ -34,13 +34,17 @@ French, international data (USGS, Eurostat, Our World in Data) in English. `meta
 
 ### Mirrors
 
-A dashboard reads the original file directly when it is light and sent with CORS (the live feeds: fuel
-prices, éCO2mix, USGS, Eurostat). Otherwise the source has a mirror: `data/<source-id>.parquet`, produced by
-`mirror_sql` from `original_url`, kept small (a few hundred KB, 5 MB at most) by keeping only useful columns
-and rows. The site serves it from its own origin (GitHub Pages sends `Access-Control-Allow-Origin: *`), which
-also makes the figures of the page reproducible. A page addresses it as `../../data/<source-id>.parquet`.
+A dashboard reads the original file directly whenever the publisher sends it with CORS and it is
+reasonably light: fuel prices, éCO2mix, USGS, Eurostat and the road accident CSVs. A source gets a mirror only
+when that is impossible: `data/<source-id>.parquet`, produced by `mirror_sql` from `original_url`, kept small
+(a few hundred KB, 5 MB at most) by keeping only useful columns and rows. Today there are two: DVF (no CORS
+header, gzipped) and Our World in Data CO₂ (34 MB of CSV, 0.7 MB mirrored). The site serves them from its own
+origin (GitHub Pages sends `Access-Control-Allow-Origin: *`); a page addresses one as
+`../../data/<source-id>.parquet`.
 
-`refresh-mirrors.yml` rebuilds the mirrors every Monday and opens a pull request when rows changed.
+To keep the Git history small, mirrors are refreshed by hand only (`python scripts/refresh_mirrors.py`,
+which rewrites a file only when its rows changed) and no workflow commits data. Hosting the mirrors outside
+Git, in an object storage bucket (Cloudflare R2) with scheduled refreshes, will come later.
 
 ### Thumbnails
 
@@ -157,6 +161,8 @@ enforced by `scripts/validate.py` (tested in `tests/test_validate.py`) and by th
   pull request here with `artifacts/<id>/index.html` and `meta.yaml`; CI then validates and renders it.
 - **Daily Claude tasks**: for live sources, propose a new artifact (as a pull request) when a finding changes,
   with a cap on pull requests per day.
+- **Mirrors outside Git**: a public R2 bucket with CORS, refreshed on a schedule, so that dated mirrors can
+  be added for every source without growing the repository.
 - More sources and dashboards; BI Components fixes upstream (format from Content-Type, gzip, visible error when
   DuckDB cannot start, time zones), then a version bump here.
 

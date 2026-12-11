@@ -16,14 +16,14 @@ h1{font-size:30px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
 <body>
 <h1>Hors agglomération, 11 tués pour 100 accidents, contre 3 en ville</h1>
 <p class="lede">Accidents corporels de la circulation routière en France en 2025 (fichier BAAC). Les accidents se concentrent en ville, mais les morts sur les routes de campagne.</p>
-<p class="note">Deux fichiers joints dans le navigateur : les accidents et les personnes impliquées, lus depuis des miroirs Parquet (colonnes utiles seulement) des CSV d'origine.</p>
+<p class="note">Deux fichiers CSV d'origine (accidents et personnes impliquées) lus et joints dans le navigateur.</p>
 
-<source-table name="caract" format="parquet" url="../../data/baac-2025-characteristics.parquet"></source-table>
-<source-table name="usagers" format="parquet" url="../../data/baac-2025-users.parquet"></source-table>
+<source-table name="caract" format="csv" url="https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141517/caract-2025.csv"></source-table>
+<source-table name="usagers" format="csv" url="https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141441/usagers-2025.csv"></source-table>
 <source-view name="victimes" date-column="date">
 select u.Num_Acc as accident,
-  make_date(c.an, c.mois, c.jour) as date,
-  c.heure,
+  make_date(c.an, c.mois::int, c.jour) as date,
+  hour(c.hrmn) as heure,
   case c.agg when 1 then 'Hors agglomération' else 'En agglomération' end as zone,
   case c.lum when 1 then 'Plein jour' when 2 then 'Crépuscule ou aube' when 3 then 'Nuit sans éclairage' when 4 then 'Nuit, éclairage éteint' else 'Nuit avec éclairage' end as lumiere,
   case u.catu when 1 then 'Conducteur' when 2 then 'Passager' else 'Piéton' end as usager,
