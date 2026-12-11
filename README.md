@@ -46,9 +46,10 @@ mcp/                           the MCP server (Python, FastMCP), its Dockerfile 
 cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp and its API at
                                /api/ (deployed by Terraform, in unytics/terraform)
 scripts/check_community.mjs    votes, sorting, reports of the gallery in a browser (API and Turnstile simulated)
-prompts/daily-artifact.md      the prompt of a daily task that proposes one new dashboard
 .claude/skills/review-dashboard-prs/  the skill of the daily review of dashboard pull requests (see "Review of the
                                dashboard pull requests"), with its helpers pr_facts.py, query.py, wait.py
+.claude/skills/weekly-analysis/  the skill of the weekly analysis (see "Weekly analysis"): one timely dashboard a
+                               week, unattended, with its helper oda_local.py (the connector's tools, run locally)
 .github/workflows/             ci.yml (job "ci", the required check), deploy.yml (GitHub Pages),
                                deploy-mcp.yml (Cloud Run)
 ```
@@ -530,6 +531,44 @@ banner) until a maintainer decides, in the Firestore console (database `opendata
 Counts are never kept, neither by Cloudflare, nor by browsers, nor by the server (read from Firestore at each
 request): a reader who reloads the page after a vote sees what the database holds.
 
+## Weekly analysis
+
+A weekly scheduled Claude Code session on this repository runs the skill
+[`.claude/skills/weekly-analysis/SKILL.md`](.claude/skills/weekly-analysis/SKILL.md): a data journalist working
+unattended. It picks one news topic of the past 7 days, worldwide, that open data can illuminate with figures nobody
+published in that form (factual and non-partisan; never elections, armed-conflict casualties or individual people; in
+doubt, no topic), finds data of an official publisher (a direct public https file, no login, an open licence, its URL
+and attribution recorded), analyses it (DESCRIBE, coverage, aggregates, one headline figure cross-checked against a
+published official figure) and writes a dashboard: the h1 states the finding, score cards first, 3 to 5 sections with
+an h2 finding each, a source and licence note.
+
+It does not call the connector to publish: its helper `scripts/oda_local.py` runs the connector's tools from the code
+of the repository (`reference`, `search`, `query`, and `build`, which runs `_save` of `mcp/oda_mcp/server.py`, the body
+of `save_artifact`, with a local stand-in for GitHub and the database). So the files (`artifacts/<id>/dashboard.html`,
+`meta.yaml`, new `sources/<id>.yaml`), the checks (`check_artifact` of `scripts/validate.py`, the new sources, CORS and
+size of the originals, `validate_dashboard` of BI Components) and the branch name (`artifact/<id>-<sha7>`) are those of
+`save_artifact`. A source that needs a mirror gets it on the branch, as the review does (`refresh_mirrors.py`, within
+`MAX_MIRROR_BYTES`). Then the local checks (`validate.py`, pytest, the page's figures recomputed by `query.py` of the
+review skill, `render.mjs` and its thumbnail when Chromium is there), the pull request opened with git and `gh api`
+(label `artifact`; its body gives the topic, the question, the 3 key figures with their sources, the choices and the
+caveats), and an **independent review**: a separate subagent that gets only the pull request number and the path of
+the review skill, and merges, asks for changes or declines. Changes asked are fixed once, then reviewed once more by
+a fresh subagent; otherwise the pull request stays open for the daily review. After a merge it checks that the page
+is live with its data. At most one pull request per run, none when no topic or dataset passes. It ends with a report
+in French (topic, the 3 figures and their sources, the verdict, the URL, what the owner has to do).
+
+What `save_artifact` writes outside Git: a version record in Firestore (`ArtifactStore.save_version`, then `promote`
+marks it `proposed`; `mark` is not called on a merge). Nothing of the gallery reads it: the list of dashboards
+(`published()` of `/api/`) is `artifacts/` of the image of the server, redeployed by `deploy-mcp.yml` on every merge
+that changes `artifacts/`; the counts of a dashboard nobody voted for are 0, and its document in Firestore is created
+by its first vote or report; moderation is set by hand on that document. A dashboard committed by git (this skill,
+or by hand) therefore needs nothing more.
+
+The session needs: a GitHub credential on this repository with Contents, Pull requests and Issues in read and write
+(push to `artifact/*` branches, open, label, comment, merge and close pull requests) and read access to checks and
+workflow runs; web search and fetch; network access to GitHub, `opendata.unytics.io`, the package registries (pip,
+npm, Playwright's Chromium) and the hosts of the publishers it reads; the tool that starts a subagent.
+
 ## Maintainers
 
 Everything above is managed by Terraform in unytics/terraform: a change of the infrastructure (a role, a limit of
@@ -541,9 +580,10 @@ the service, the route, the version of the Worker) is a pull request there. What
    workflow**) so that the service reads it. There is no `OPENDATA_GITHUB_TOKEN` secret in GitHub any more.
 2. **Claude**: add the connector (see [Add the connector in Claude](#add-the-connector-in-claude)) and try a
    question, a dashboard, then a `save_artifact` (a pull request appears, labelled `artifact`).
-3. **Daily task** (optional): a scheduled task in Claude with the connector and web search, whose prompt is
-   [prompts/daily-artifact.md](prompts/daily-artifact.md) (everything under its line). It opens at most one pull
-   request a day.
+3. **Weekly analysis**: a scheduled Claude Code session on this repository, once a week, that runs the skill
+   `weekly-analysis` (see [Weekly analysis](#weekly-analysis)), with the permissions listed there. It opens at most
+   one pull request a week and has it reviewed by an independent subagent; its last message, in French, says what is
+   left to do.
 4. **Daily review**: a scheduled Claude Code session on this repository that runs the skill `review-dashboard-prs`
    (see [Review of the dashboard pull requests](#review-of-the-dashboard-pull-requests)), with the GitHub
    permissions listed there; its last message, a summary in French, says what is left to do by hand.
@@ -555,8 +595,6 @@ the service, the route, the version of the Worker) is a pull request there. What
 - **A GitHub App** for `save_artifact` (`GitHubWriter.from_app`) instead of a personal token: short-lived tokens,
   pull requests by a bot.
 - **Directories**: list the connector in the Claude and ChatGPT directories of MCP servers.
-- **Daily task**: run [prompts/daily-artifact.md](prompts/daily-artifact.md) every day, with a cap on open pull
-  requests.
 - More sources and dashboards; BI Components fixes upstream (gzip, time zones), then a version bump here.
 
 ## Licence

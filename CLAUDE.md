@@ -53,6 +53,12 @@ Rules:
   (squash), changes needed or declined. It merges only pull requests that
   change `artifacts/<id>/`, new `sources/<id>.yaml` and its own mirrors in `data/`; never weaken it to let a page pass.
   Its helpers (`scripts/pr_facts.py`, `query.py`, `wait.py` in that folder) are tested by `tests/test_review_skill.py`.
+- Weekly analysis: the skill `.claude/skills/weekly-analysis/SKILL.md`, run unattended once a week: one timely
+  topic (never elections, armed-conflict casualties or individual people), official open data, one dashboard, at most
+  one pull request, opened with git and `gh api` (not with the connector). Its files and checks are those of
+  `save_artifact`: `scripts/oda_local.py build` runs `_save` of `mcp/oda_mcp/server.py` with local stand-ins for
+  GitHub and the database, never a copy of its rules. The review is the skill review-dashboard-prs in a separate
+  subagent that gets only the pull request number; the author never merges. Tested by `tests/test_weekly_skill.py`.
 - `ci.yml` checks a pull request that changes only `artifacts/<id>/`, `sources/<id>.yaml` or `data/<id>.parquet` on
   the dashboards it touches only (`scripts/ci_scope.py`); any other change runs the full suite, as main does. Label
   `needs-mirror`: `validate.py --pending-mirror` reports "needs mirror" as waiting for the mirror, not as an error.
