@@ -557,8 +557,9 @@ def dataset(sid: str, s: dict) -> dict:
                       "encodingFormat": MEDIA_TYPES["parquet"], "description": "Parquet mirror of Open Data Analytics"})
     data = {
         "@type": "Dataset", "@id": url + "#dataset", "name": s["title"], "description": s["description"], "url": url,
-        # sameAs: the page of the dataset at its publisher (homepage of sources/<id>.yaml)
-        "sameAs": s["homepage"], "isBasedOn": s["homepage"], "license": s["licence_url"], "creditText": s["attribution"],
+        # sameAs: the page of the dataset at its publisher (homepage of sources/<id>.yaml), the same dataset;
+        # isBasedOn: the file of the publisher this copy is read from (original_url)
+        "sameAs": s["homepage"], "isBasedOn": s["original_url"], "license": s["licence_url"], "creditText": s["attribution"],
         "isAccessibleForFree": True, "creator": publisher, "publisher": publisher,
         "keywords": s.get("tags", []), "distribution": files,
         "variableMeasured": [{"@type": "PropertyValue", "name": str(c["name"]), "description": str(c["description"])}
