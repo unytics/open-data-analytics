@@ -28,7 +28,7 @@
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { fakeApi } from './test_api.mjs';
+import { fakeApi, noTurnstile } from './test_api.mjs';
 import { readFile, writeFile, readdir, stat, mkdir, appendFile, access, copyFile } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,8 +102,12 @@ const COMPONENTS = () => [...document.querySelectorAll('[data-state]')].map((e) 
 });
 const SCORE_CARDS = () => [...document.querySelectorAll('score-card')].map(e => [e.getAttribute('title') || '', ((e.shadowRoot || e).textContent || '').replace(/\s+/g, ' ').trim()]);
 
-// Audience measurement (Plausible, written by the deploy build only) is never sent from a test: answered empty here
-const quiet = (ctx) => ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
+// Audience measurement (Plausible, written by the deploy build only) is never sent from a test: answered empty here;
+// nor Turnstile (test_api.mjs)
+const quiet = (ctx) => Promise.all([
+  ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' })),
+  noTurnstile(ctx),
+]);
 
 // Listens to the page, its frames and its workers: console errors, uncaught errors, failed requests
 function listen(page, problems) {

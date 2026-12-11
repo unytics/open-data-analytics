@@ -261,17 +261,22 @@ new MutationObserver(() => dashboard?.setState({ theme: { mode: theme() } }))
 // A vote is instant: the button and its count change at the click (optimistic), then the POST confirms them, or they
 // come back with a discreet note if it fails. Its answer carries the new count: /api/counts is not asked again.
 // The challenge (Turnstile, managed mode, appearance interaction-only: nothing is shown unless Cloudflare asks for a
-// checkbox) takes 2 to 3 s (script, then challenge): it is prepared in advance, as soon as the reader shows the intent
-// to vote or report (points at, focuses or touches a vote button, or the Send button of a report), never at the
-// display of the page: most readers never vote, and loading it for each would send every visit to Cloudflare's
-// challenge and run a challenge whose token expires unused (300 s). A token serves once: a new one is prepared right
-// after use; one older than TOKEN_TTL_MS is dropped and a new one asked for.
+// checkbox) takes 2 to 3 s (script, then challenge): its widget is rendered as soon as /api/counts answers on a page
+// with vote buttons, and kept (navigation without reload included), so that one valid unused token is ready before
+// any click: a token serves once, a new one is asked for right after use, and one is renewed before its 300 s
+// (TOKEN_TTL_MS). Reports, rarer, get their own widget when the reader opens the Report box.
+// A vote survives a reload or a navigation right after the click: its POST is sent with keepalive (the browser
+// finishes it after the page is gone) as soon as a token is ready, and the vote waiting for its confirmation is kept
+// in localStorage (oda-vote-pending): the next page shows it and sends it again (the server keeps one vote per
+// reader: sending it twice changes nothing).
 
 const TURNSTILE_JS = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 const VOTES_KEY = 'oda-votes';
 const RECENT_KEY = 'oda-vote-counts';  // the counts this browser's votes were answered with, with their time
 const RECENT_MS = 3 * 60 * 1000;       // a safety net: /api/counts is never cached at the edge, a few seconds per server instance
-const TOKEN_TTL_MS = 270 * 1000;       // a token of Turnstile is valid 300 s: a margin for the POST
+const TOKEN_TTL_MS = 270 * 1000;       // a token of Turnstile is valid 300 s: renewed before, a margin for the POST
+const PENDING_KEY = 'oda-vote-pending'; // the votes clicked and not confirmed yet: {id: [wanted, shown count, time]}
+const PENDING_MS = 10 * 60 * 1000;     // older ones are dropped
 const siteKey = () => document.querySelector('meta[name="oda-turnstile"]')?.content || '';
 let counts = null;
 let countsLoad = null;
@@ -302,6 +307,23 @@ function withRecentVotes(data) {
     }
   } catch { /* nothing kept */ }
   return data;
+}
+
+function pendingVotes() {
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || '{}');
+    for (const [id, [, , at]] of Object.entries(pending)) if (!(Date.now() - at < PENDING_MS)) delete pending[id];
+    return pending;
+  } catch { return {}; }
+}
+
+function setPending(id, entry) {
+  try {
+    const pending = pendingVotes();
+    if (entry) pending[id] = entry; else delete pending[id];
+    if (Object.keys(pending).length) localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch { /* private mode: the vote is not kept across a reload */ }
 }
 
 function loadCounts() {
@@ -356,6 +378,8 @@ function showCommunity() {
     for (const button of document.querySelectorAll('[data-oda-sort]')) button.setAttribute('aria-pressed', button.dataset.odaSort === sortBy ? 'true' : 'false');
     sortCards();
     if (document.querySelector('[data-oda-cards]')) applyFilters();
+    if (document.querySelector('[data-oda-vote]')) tokenWidget('vote');
+    resumeVotes(data);
   });
 }
 
@@ -371,61 +395,79 @@ function loadTurnstile() {
   return turnstileLoad;
 }
 
-// The answer of a Turnstile challenge for `action` (vote or report), in a box next to `near` (shown only if Cloudflare
-// asks for a checkbox), removed afterwards
-async function challenge(near, action) {
-  const turnstile = await loadTurnstile();
-  const box = document.createElement('div');
-  box.className = 'challenge';
-  if (near?.isConnected) near.after(box); else document.body.append(box);
-  let widget = null;
-  try {
-    return await new Promise((resolve, reject) => {
-      widget = turnstile.render(box, {
-        sitekey: siteKey(), action, theme: theme(), appearance: 'interaction-only',
-        callback: resolve,
+// One Turnstile widget by action (vote, report), rendered once and kept, in a box shown only if Cloudflare asks for a
+// checkbox. It holds at most one token; the takers waiting for one get the next ones, in order.
+const widgets = new Map();
+
+function tokenWidget(action) {
+  let w = widgets.get(action);
+  if (w) return w;
+  w = { id: null, token: null, at: 0, timer: null, waiters: [] };
+  widgets.set(action, w);
+  loadTurnstile().then((turnstile) => {
+    const box = document.createElement('div');
+    box.className = 'challenge';
+    box.dataset.odaChallenge = action;
+    document.body.append(box);
+    try {
+      w.id = turnstile.render(box, {
+        sitekey: siteKey(), action, theme: theme(), appearance: 'interaction-only', 'refresh-expired': 'auto',
+        callback: (token) => tokenReady(w, token),
         'before-interactive-callback': () => box.classList.add('interactive'),
-        'error-callback': () => { reject(new Error('The challenge failed: reload the page and try again.')); return true; },
-        'expired-callback': () => reject(new Error('The challenge expired: try again.')),
+        'after-interactive-callback': () => box.classList.remove('interactive'),
+        'expired-callback': () => { w.token = null; },
+        'error-callback': () => { tokenFailed(w, new Error('The challenge failed: reload the page and try again.')); return true; },
       });
-    });
-  } finally {
-    try { if (widget !== null) turnstile.remove(widget); } catch { /* already gone */ }
-    box.remove();
-  }
+    } catch (error) {
+      tokenFailed(w, error);
+    }
+  }, (error) => {
+    widgets.delete(action);  // loaded again at the next vote
+    tokenFailed(w, error);
+  });
+  return w;
 }
 
-// Tokens prepared in advance, by action: one ready ({token, at}) and at most one challenge running
-const tokens = new Map();
-const preparing = new Map();
-
-function prepare(action, near) {
-  const ready = tokens.get(action);
-  if (ready && Date.now() - ready.at < TOKEN_TTL_MS) return Promise.resolve();
-  if (!preparing.has(action)) {
-    const job = challenge(near, action)
-      .then((token) => { tokens.set(action, { token, at: Date.now() }); })
-      .finally(() => preparing.delete(action));
-    job.catch(() => {});  // seen by takeToken, which asks again
-    preparing.set(action, job);
-  }
-  return preparing.get(action);
+function tokenReady(w, token) {
+  w.token = token;
+  w.at = Date.now();
+  clearTimeout(w.timer);
+  w.timer = setTimeout(() => renewToken(w), TOKEN_TTL_MS);  // never left to expire unused
+  const waiter = w.waiters.shift();
+  if (waiter) waiter.resolve(useToken(w));
 }
 
-// A fresh token, used once: the one prepared, else the answer of the challenge running or of a new one
-async function takeToken(action, near) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const ready = tokens.get(action);
-    tokens.delete(action);
-    if (ready && Date.now() - ready.at < TOKEN_TTL_MS) return ready.token;
-    await prepare(action, near);
-  }
-  throw new Error('The challenge could not be passed: try again.');
+function tokenFailed(w, error) {
+  w.token = null;
+  for (const waiter of w.waiters.splice(0)) waiter.reject(error);
+}
+
+// A new challenge; the token held, if any, is dropped
+function renewToken(w) {
+  clearTimeout(w.timer);
+  w.token = null;
+  if (w.id !== null) try { window.turnstile.reset(w.id); } catch { /* removed */ }
+}
+
+// The token held, used once: the next one is asked for at once
+function useToken(w) {
+  const { token } = w;
+  renewToken(w);
+  return token;
+}
+
+// A fresh token for `action`: the one ready, else the next one
+function takeToken(action) {
+  const w = tokenWidget(action);
+  if (w.token && Date.now() - w.at < TOKEN_TTL_MS) return Promise.resolve(useToken(w));
+  if (w.token) renewToken(w);  // too old (the timers of a tab in the background run late)
+  return new Promise((resolve, reject) => w.waiters.push({ resolve, reject }));
 }
 
 async function post(id, what, body) {
   const response = await fetch(`/api/artifacts/${encodeURIComponent(id)}/${what}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    keepalive: true,  // finished by the browser even if the reader reloads or leaves the page right after the click
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
@@ -459,17 +501,30 @@ function vote(button) {
   }
   s.wanted = !s.wanted;
   showVotes(id);
-  if (!s.running) send(id, s, button);
+  setPending(id, [s.wanted, shownVote(id, myVotes()).n, Date.now()]);  // until the server confirms what is wanted
+  if (!s.running) send(id, s);
 }
 
-async function send(id, s, button) {
+// The votes a previous page clicked and could not confirm (reloaded or left right after the click): shown as clicked,
+// and sent again (what the server holds is unknown: their POST may have arrived or not)
+function resumeVotes(data) {
+  for (const [id, [wanted, shown]] of Object.entries(pendingVotes())) {
+    if (voting.has(id)) continue;
+    if (!data[id]) { setPending(id, null); continue; }
+    const s = { confirmed: null, votes: Math.max(0, shown - (wanted ? 1 : -1)), wanted, running: false };
+    voting.set(id, s);
+    showVotes(id);
+    send(id, s);
+  }
+}
+
+async function send(id, s) {
   s.running = true;
   for (const b of document.querySelectorAll(`[data-oda-vote="${CSS.escape(id)}"]`)) b.dataset.odaPending = 'true';
   try {
     for (let round = 0; s.wanted !== s.confirmed && round < 4; round += 1) {
       const on = s.wanted;
-      const token = await takeToken('vote', button);
-      prepare('vote', button);  // the next token, while this one is checked
+      const token = await takeToken('vote');
       const data = await post(id, 'vote', { token, vote: on });
       s.confirmed = data.voted;
       s.votes = data.votes;
@@ -477,9 +532,12 @@ async function send(id, s, button) {
       remember(id, data.voted, data.votes);
     }
     s.wanted = s.confirmed;
+    setPending(id, null);
     showVotes(id);
   } catch (error) {
+    if (s.confirmed === null) Object.assign(s, { confirmed: myVotes().has(id), votes: counts?.[id]?.votes || 0 });
     s.wanted = s.confirmed;
+    setPending(id, null);
     showVotes(id);
     note(id, `Your vote could not be saved: ${error.message}`);
     console.warn(`[open-data-analytics] vote: ${error.message}`);
@@ -495,7 +553,7 @@ async function sendReport(send) {
   send.disabled = true;
   status.textContent = '';
   try {
-    const token = await takeToken('report', send);
+    const token = await takeToken('report');
     await post(box.dataset.odaReport, 'report', { token, reason: box.querySelector('select').value });
     status.textContent = 'Thank you: a maintainer will look at it.';
   } catch (error) {
@@ -504,15 +562,10 @@ async function sendReport(send) {
   }
 }
 
-// The intent to vote or report: the challenge is prepared before the click
-function intent(event) {
-  if (!siteKey()) return;
-  const button = event.target.closest?.('[data-oda-vote]:not([hidden])');
-  if (button) { prepare('vote', button).catch(() => {}); return; }
-  const send = event.target.closest?.('[data-oda-report-send]');
-  if (send && !send.disabled) prepare('report', send).catch(() => {});
-}
-for (const type of ['pointerover', 'focusin', 'touchstart']) document.addEventListener(type, intent, { passive: true });
+// Reports: their challenge starts when the reader opens the Report box
+document.addEventListener('toggle', (event) => {
+  if (siteKey() && event.target.matches?.('[data-oda-report]') && event.target.open) tokenWidget('report');
+}, true);
 
 document.addEventListener('click', (event) => {
   const sort = event.target.closest?.('[data-oda-sort]');
@@ -540,5 +593,6 @@ window.odaHost = {
   get dashboard() { return dashboard; },
   get shown() { return shown; },
   get counts() { return counts; },
+  tokenReady: (action) => Boolean(widgets.get(action)?.token),
 };
 render();
