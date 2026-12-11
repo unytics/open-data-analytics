@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Renewable energy in Europe</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/layout.css">
+<script src="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/bi-components.js" defer></script>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:0;padding:24px clamp(16px,4vw,48px);color:#14181f;background:#fff}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+.lede{max-width:72ch;margin:0 0 6px;font-size:16px}
+.note{font-size:13px;color:#555;margin:0 0 18px;max-width:90ch}
+</style>
+</head>
+<body>
+<h1>Renewables: France still below the EU average, far from the 2030 target</h1>
+<p class="lede">Share of renewable energy in gross final energy consumption, by country, since 2004. The EU target for 2030 is 42.5%. France stands at <inline-value table="ren_total" measure="max(part) filter (where geo = 'FR' and annee = (select max(annee) from ren where usage = 'All uses'))" format="pct"></inline-value>, the EU at <inline-value table="ren_total" measure="max(part) filter (where geo = 'EU27_2020' and annee = (select max(annee) from ren where usage = 'All uses'))" format="pct"></inline-value>.</p>
+<p class="note">Read live from the Eurostat API. The latest year is provisional.</p>
+
+<source-table name="ren" format="csv" url="https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/nrg_ind_ren/?format=SDMX-CSV"
+  columns="geo, TIME_PERIOD as annee, make_date(TIME_PERIOD, 1, 1) as date, OBS_VALUE / 100 as part, case nrg_bal when 'REN' then 'All uses' when 'REN_ELC' then 'Electricity' when 'REN_HEAT_CL' then 'Heating and cooling' when 'REN_TRA' then 'Transport' end as usage, case geo when 'EU27_2020' then 'EU 27' when 'FR' then 'France' when 'DE' then 'Germany' when 'ES' then 'Spain' when 'IT' then 'Italy' when 'SE' then 'Sweden' when 'NO' then 'Norway' when 'FI' then 'Finland' when 'DK' then 'Denmark' when 'LV' then 'Latvia' when 'AT' then 'Austria' when 'EE' then 'Estonia' when 'ME' then 'Montenegro' when 'LT' then 'Lithuania' when 'PT' then 'Portugal' when 'HR' then 'Croatia' when 'EL' then 'Greece' when 'RO' then 'Romania' when 'SI' then 'Slovenia' when 'BG' then 'Bulgaria' when 'NL' then 'Netherlands' when 'MD' then 'Moldova' when 'CY' then 'Cyprus' when 'LU' then 'Luxembourg' when 'HU' then 'Hungary' when 'CZ' then 'Czechia' when 'MT' then 'Malta' when 'PL' then 'Poland' when 'IE' then 'Ireland' when 'SK' then 'Slovakia' when 'BE' then 'Belgium' when 'IS' then 'Iceland' when 'AL' then 'Albania' when 'RS' then 'Serbia' when 'MK' then 'North Macedonia' when 'BA' then 'Bosnia and Herzegovina' when 'UA' then 'Ukraine' when 'XK' then 'Kosovo' when 'GE' then 'Georgia' when 'TR' then 'Türkiye' when 'UK' then 'United Kingdom' when 'CH' then 'Switzerland' when 'LI' then 'Liechtenstein' else geo end as country">
+</source-table>
+<source-view name="ren_total">select * from ren where usage is not null and geo not like 'EA%'</source-view>
+
+<value-filter dimension="usage" type="segmented" choices="All uses, Electricity, Heating and cooling, Transport" default="All uses" label="Use"></value-filter>
+<bi-row>
+  <score-card title="France, latest year" table="ren_total" measure="max(part) filter (where geo = 'FR' and annee = (select max(annee) from ren where usage = 'All uses'))" format="pct"></score-card>
+  <score-card title="EU 27, latest year" table="ren_total" measure="max(part) filter (where geo = 'EU27_2020' and annee = (select max(annee) from ren where usage = 'All uses'))" format="pct"></score-card>
+  <score-card title="France in 2004" table="ren_total" measure="max(part) filter (where geo = 'FR' and annee = 2004)" format="pct"></score-card>
+  <score-card title="EU target for 2030" table="ren_total" measure="0.425" format="pct"></score-card>
+</bi-row>
+<bi-row>
+  <line-chart title="France, Germany, Spain, Italy, Sweden and the EU" table="ren_total" measure="max(part) as Share" by="date" breakdown-by="country" where="geo in ('FR', 'EU27_2020', 'DE', 'ES', 'IT', 'SE')" format="pct" reference="0.425:EU 2030 target"></line-chart>
+  <bar-chart title="Ranking, latest year" table="ren_total" measure="max(part) as Share" by="country" where="annee = (select max(annee) from ren where usage = 'All uses')" horizontal sort-by="Share desc" limit="40" format="pct" height="640px"></bar-chart>
+</bi-row>
+</body>
+</html>

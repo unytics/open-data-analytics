@@ -1,0 +1,9 @@
+id: fuel-prices-motorway
+title: "Prix des carburants : le gazole plus cher sur l'autoroute"
+description: >-
+  Prix moyens du gazole, du SP95-E10 et du SP98 dans les stations-service françaises, en direct : écart
+  entre le réseau routier et les autoroutes, classement des régions et des départements.
+lang: fr
+sources: [fuel-prices-fr]
+created: 2026-12-11
+tags: [énergie, prix, france]

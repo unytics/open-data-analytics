@@ -1,0 +1,14 @@
+{
+  "name": "open-data-analytics",
+  "private": true,
+  "description": "Gallery of BI Components dashboards on open data: render checks, thumbnails and search index.",
+  "type": "module",
+  "scripts": {
+    "render": "node scripts/render.mjs",
+    "search": "pagefind --site _site"
+  },
+  "devDependencies": {
+    "pagefind": "1.6.0",
+    "playwright": "1.63.0"
+  }
+}

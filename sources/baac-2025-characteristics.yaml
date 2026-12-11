@@ -1,0 +1,27 @@
+title: Road accidents with injuries in France, 2025 (BAAC), accidents
+description: >-
+  One row per road accident with injuries recorded by the police in France in 2025: date and hour, lighting,
+  inside or outside built-up areas, département, address and position ("caractéristiques" file). Join it to
+  baac-2025-users on Num_Acc for the people involved.
+publisher: ONISR, Ministère de l'Intérieur
+homepage: https://www.data.gouv.fr/datasets/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025
+original_url: https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141517/caract-2025.csv
+format: csv
+cors: true
+size: 6.6 MB CSV, about 55,000 accidents
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+attribution: "ONISR, bases de données annuelles des accidents corporels de la circulation routière, Licence Ouverte 2.0"
+update_frequency: yearly
+tags: [transport, road-safety, france]
+columns:
+  - {name: Num_Acc, type: BIGINT, description: Accident identifier}
+  - {name: an, type: BIGINT, description: Year}
+  - {name: mois, type: VARCHAR, description: "Month, as text ('01' to '12')"}
+  - {name: jour, type: BIGINT, description: Day}
+  - {name: hrmn, type: TIME, description: Time of the accident}
+  - {name: lum, type: BIGINT, description: "Lighting: 1 daylight, 2 dusk or dawn, 3 night without lighting, 4 night with lighting off, 5 night with lighting on"}
+  - {name: agg, type: BIGINT, description: "1 outside built-up areas, 2 inside"}
+  - {name: dep, type: VARCHAR, description: Département code}
+notes: >-
+  Semicolon-separated CSV, read directly (CORS open, sent gzipped: about 2 MB in transfer). Write format="csv".

@@ -1,0 +1,9 @@
+id: earthquakes-month
+title: "Earthquakes of the past 30 days: a detection bias"
+description: >-
+  Every seismic event recorded by the USGS over the past 30 days, live: most active regions, magnitudes,
+  events per day and the strongest earthquakes. Most events are small ones caught by dense US networks.
+lang: en
+sources: [usgs-earthquakes-month]
+created: 2026-12-11
+tags: [earth, earthquakes, world]

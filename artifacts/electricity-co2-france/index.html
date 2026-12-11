@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Électricité française et CO₂</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/layout.css">
+<script src="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/bi-components.js" defer></script>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:0;padding:24px clamp(16px,4vw,48px);color:#14181f;background:#fff}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+.lede{max-width:72ch;margin:0 0 6px;font-size:16px}
+.note{font-size:13px;color:#555;margin:0 0 18px;max-width:90ch}
+</style>
+</head>
+<body>
+<h1>Quand l'électricité française est-elle la plus carbonée ?</h1>
+<p class="lede">Production et consommation au quart d'heure (éCO2mix temps réel, RTE). L'intensité carbone suit le gaz, qui monte avec la consommation d'hiver et aux heures de pointe du soir.</p>
+<p class="note">Données en direct : le fichier est relu à chaque visite. Les prévisions du lendemain (sans consommation) sont exclues. Puissances en MW, intensité carbone en g de CO₂ par kWh.</p>
+
+<source-table name="mix" format="parquet" date-column="jour"
+  url="https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/eco2mix-national-tr/exports/parquet"
+  columns="date_heure, (date_heure at time zone 'Europe/Paris')::date as jour, hour(date_heure at time zone 'Europe/Paris') as heure, consommation, nucleaire, eolien, solaire, hydraulique, gaz, charbon, fioul, bioenergies, ech_physiques, taux_co2">
+</source-table>
+<source-view name="mix_ok" date-column="jour">select * from mix where consommation is not null</source-view>
+
+<period-filter presets="all,30d,90d" default="all"></period-filter>
+<bi-row>
+  <score-card title="Intensité carbone moyenne (g/kWh)" table="mix_ok" measure="avg(taux_co2)" format="dec" sparkline="week"></score-card>
+  <score-card title="Consommation moyenne (GW)" table="mix_ok" measure="avg(consommation) / 1000" format="dec" sparkline="week"></score-card>
+  <score-card title="Gaz, puissance moyenne (GW)" table="mix_ok" measure="avg(gaz) / 1000" format="dec" sparkline="week"></score-card>
+  <score-card title="Solde exportateur moyen (GW)" table="mix_ok" measure="-avg(ech_physiques) / 1000" format="dec" sparkline="week"></score-card>
+</bi-row>
+<line-chart title="Intensité carbone par jour (g/kWh)" table="mix_ok" measure="avg(taux_co2) as CO2" time="day" height="300px"></line-chart>
+<bi-row>
+  <area-chart title="Production par filière, moyenne hebdomadaire (MW)" table="mix_ok" measure="avg(nucleaire) as Nucléaire, avg(hydraulique) as Hydraulique, avg(eolien) as Éolien, avg(solaire) as Solaire, avg(gaz) as Gaz, avg(bioenergies) as Bioénergies" time="week" stacked format="int"></area-chart>
+  <bar-chart title="Intensité carbone selon l'heure (g/kWh)" table="mix_ok" measure="avg(taux_co2) as CO2" by="heure" sort-by="heure" limit="24" format="dec"></bar-chart>
+</bi-row>
+</body>
+</html>

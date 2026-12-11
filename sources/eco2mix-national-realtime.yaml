@@ -1,0 +1,29 @@
+title: éCO2mix, French electricity in real time (national)
+description: >-
+  Consumption, production by source (nuclear, wind, solar, hydro, gas, coal, fuel oil, bioenergy), physical
+  exchanges and carbon intensity of French electricity, every quarter of an hour since the start of the
+  current period. Rows ahead of the current time hold forecasts only: their consumption is empty.
+publisher: RTE (Réseau de Transport d'Électricité), via ODRÉ
+homepage: https://odre.opendatasoft.com/explore/dataset/eco2mix-national-tr/
+original_url: https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/eco2mix-national-tr/exports/parquet
+format: parquet
+cors: true
+size: 0.8 MB, about 10,000 quarter hours
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+attribution: "RTE, éCO2mix national temps réel (ODRÉ), Licence Ouverte 2.0"
+update_frequency: hourly
+tags: [energy, electricity, co2, france]
+columns:
+  - {name: date_heure, type: TIMESTAMPTZ, description: Start of the quarter hour}
+  - {name: consommation, type: BIGINT, description: Consumption in MW (empty for forecasts)}
+  - {name: nucleaire, type: BIGINT, description: Nuclear production in MW}
+  - {name: eolien, type: BIGINT, description: Wind production in MW}
+  - {name: solaire, type: BIGINT, description: Solar production in MW}
+  - {name: hydraulique, type: BIGINT, description: Hydro production in MW}
+  - {name: gaz, type: BIGINT, description: Gas production in MW}
+  - {name: bioenergies, type: BIGINT, description: Bioenergy production in MW}
+  - {name: ech_physiques, type: BIGINT, description: Physical exchanges in MW (negative when France exports)}
+  - {name: taux_co2, type: BIGINT, description: Carbon intensity in g CO2 per kWh}
+notes: >-
+  The export URL has no file extension: write format="parquet" on <source-table>.

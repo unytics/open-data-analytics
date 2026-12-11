@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accidents de la route en 2025</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/layout.css">
+<script src="https://cdn.jsdelivr.net/npm/bi-components@1.12.0/dist/bi-components.js" defer></script>
+<style>
+body{font-family:Inter,system-ui,sans-serif;margin:0;padding:24px clamp(16px,4vw,48px);color:#14181f;background:#fff}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px;letter-spacing:-.01em}
+.lede{max-width:72ch;margin:0 0 6px;font-size:16px}
+.note{font-size:13px;color:#555;margin:0 0 18px;max-width:90ch}
+</style>
+</head>
+<body>
+<h1>Hors agglomération, 11 tués pour 100 accidents, contre 3 en ville</h1>
+<p class="lede">Accidents corporels de la circulation routière en France en 2025 (fichier BAAC). Les accidents se concentrent en ville, mais les morts sur les routes de campagne.</p>
+<p class="note">Deux fichiers CSV d'origine (accidents et personnes impliquées) lus et joints dans le navigateur.</p>
+
+<source-table name="caract" format="csv" url="https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141517/caract-2025.csv"></source-table>
+<source-table name="usagers" format="csv" url="https://static.data.gouv.fr/resources/bases-de-donnees-annuelles-des-accidents-corporels-de-la-circulation-routiere-annees-de-2005-a-2025/20261030-141441/usagers-2025.csv"></source-table>
+<source-view name="victimes" date-column="date">
+select u.Num_Acc as accident,
+  make_date(c.an, c.mois::int, c.jour) as date,
+  hour(c.hrmn) as heure,
+  case c.agg when 1 then 'Hors agglomération' else 'En agglomération' end as zone,
+  case c.lum when 1 then 'Plein jour' when 2 then 'Crépuscule ou aube' when 3 then 'Nuit sans éclairage' when 4 then 'Nuit, éclairage éteint' else 'Nuit avec éclairage' end as lumiere,
+  case u.catu when 1 then 'Conducteur' when 2 then 'Passager' else 'Piéton' end as usager,
+  case u.sexe when 1 then 'Homme' when 2 then 'Femme' else 'Inconnu' end as sexe,
+  case when u.an_nais is null then 'Inconnu' when 2025 - u.an_nais &lt; 18 then '0-17 ans' when 2025 - u.an_nais &lt; 25 then '18-24 ans' when 2025 - u.an_nais &lt; 45 then '25-44 ans' when 2025 - u.an_nais &lt; 65 then '45-64 ans' when 2025 - u.an_nais &lt; 75 then '65-74 ans' else '75 ans et plus' end as age,
+  (u.grav = 2)::int as tue,
+  (u.grav = 3)::int as hospitalise
+from usagers u join caract c using (Num_Acc)
+</source-view>
+
+<value-filter dimension="zone" type="segmented" choices="En agglomération, Hors agglomération" label="Zone"></value-filter>
+<value-filter dimension="usager" type="segmented" choices="Conducteur, Passager, Piéton" label="Usager"></value-filter>
+<bi-row>
+  <score-card title="Accidents corporels" table="victimes" measure="count(distinct accident)" format="int"></score-card>
+  <score-card title="Personnes tuées" table="victimes" measure="sum(tue)" format="int"></score-card>
+  <score-card title="Blessés hospitalisés" table="victimes" measure="sum(hospitalise)" format="int"></score-card>
+  <score-card title="Tués pour 100 accidents" table="victimes" measure="100.0 * sum(tue) / count(distinct accident)" format="dec"></score-card>
+</bi-row>
+<bi-row>
+  <bar-chart title="Accidents et tués, selon la zone" table="victimes" measure="count(distinct accident) as Accidents, sum(tue) as Tués" by="zone" format="int"></bar-chart>
+  <bar-chart title="Tués pour 100 accidents, selon la lumière" table="victimes" measure="100.0 * sum(tue) / count(distinct accident) as Létalité" by="lumiere" horizontal sort-by="Létalité desc" format="dec"></bar-chart>
+</bi-row>
+<bi-row>
+  <bar-chart title="Accidents par heure" table="victimes" measure="count(distinct accident) as Accidents" by="heure" sort-by="heure" limit="24" format="int"></bar-chart>
+  <bar-chart title="Tués par âge et sexe" table="victimes" measure="sum(tue) as Tués" by="age" breakdown-by="sexe" sort-by="age" stacked format="int"></bar-chart>
+</bi-row>
+</body>
+</html>

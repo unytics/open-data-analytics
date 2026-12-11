@@ -1,0 +1,31 @@
+title: Fuel prices in France, live feed (v2)
+description: >-
+  Prices declared by every fuel station in France, one row per station, with the time of the last update of
+  each fuel (diesel, SP95, SP95-E10, SP98, E85, LPG), the station's address, region and whether it is on a
+  motorway. Some stations stop updating: filter on the update time before averaging.
+publisher: Ministère de l'Économie, des Finances et de la Souveraineté industrielle et numérique
+homepage: https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/
+original_url: https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/exports/parquet
+format: parquet
+cors: true
+size: 2.8 MB, about 9,800 stations
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.etalab.gouv.fr/licence-ouverte-open-licence/
+attribution: "Ministère de l'Économie, prix des carburants en France (flux instantané v2), Licence Ouverte 2.0"
+update_frequency: every 10 minutes
+tags: [energy, prices, france]
+columns:
+  - {name: id, type: BIGINT, description: Station identifier}
+  - {name: ville, type: VARCHAR, description: City}
+  - {name: departement, type: VARCHAR, description: Département name}
+  - {name: region, type: VARCHAR, description: Region name}
+  - {name: pop, type: VARCHAR, description: "Road network: R (road) or A (motorway)"}
+  - {name: gazole_prix, type: DOUBLE, description: Diesel price in euros per litre}
+  - {name: gazole_maj, type: TIMESTAMPTZ, description: Last update of the diesel price}
+  - {name: e10_prix, type: DOUBLE, description: SP95-E10 price in euros per litre}
+  - {name: e10_maj, type: TIMESTAMPTZ, description: Last update of the SP95-E10 price}
+  - {name: sp98_prix, type: DOUBLE, description: SP98 price in euros per litre}
+  - {name: sp98_maj, type: TIMESTAMPTZ, description: Last update of the SP98 price}
+notes: >-
+  The export URL has no file extension: write format="parquet" on <source-table>. Timestamps are TIMESTAMPTZ:
+  in DuckDB-WASM, compare them with epoch() rather than casting to date.
