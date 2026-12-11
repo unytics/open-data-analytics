@@ -440,9 +440,9 @@ still a pull request reviewed by a person.
   again), or come back with a discreet note. The CSP allows `https://challenges.cloudflare.com` (script and frame);
   `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
-  `GET /api/counts` (votes, reports and `hidden` of every published artifact; kept 60 s at the
-  edge by the Worker, sent to browsers with `Cache-Control: no-cache`: the Browser Cache TTL of the zone, 2 h,
-  would raise a `max-age=60` to 2 h), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
+  `GET /api/counts` (votes, reports and `hidden` of every published artifact; never cached by Cloudflare: the
+  Worker fetches every `/api/` request with `cache: 'no-store'`, whatever the cache rules of the zone; sent to
+  browsers with `Cache-Control: no-store`, which the Browser Cache TTL of the zone, 2 h, never raises), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
   takes the vote back), `POST /api/artifacts/{id}/report` (`{token, reason}`, reasons `wrong-data`, `licence`,
   `personal-data`, `offensive`, `spam`, `other`). Every POST needs the answer of the challenge (`token`), checked
   with Cloudflare (siteverify, hostname and action) before anything is written; POSTs are never cached. Limits per
@@ -495,7 +495,8 @@ banner) until a maintainer decides, in the Firestore console (database `opendata
 - take it down for good: `moderation: "hidden"`, then remove the dashboard from the gallery with a pull request;
 - start again from zero: delete the documents of `artifacts/<id>/reports` and set `reports` to 0.
 
-Counts are kept up to 60 s by Cloudflare and 30 s by each instance of the server.
+Counts are never kept by Cloudflare nor by browsers; each instance of the server keeps them 3 s, dropped at once by a
+vote or a report on that instance: a reader who reloads the page after a vote sees it.
 
 ## Maintainers
 

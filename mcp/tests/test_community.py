@@ -222,7 +222,7 @@ def test_one_vote_per_reader_and_counts(community):
     assert client.post(url, json={"token": "good", "vote": False}).json() == {"voted": False, "votes": 1}
     counts = client.get("/api/counts")
     assert counts.status_code == 200 and counts.json()["artifacts"][AID] == {"votes": 1, "reports": 0, "hidden": False}
-    assert counts.headers["cache-control"] == "public, max-age=60, s-maxage=60"
+    assert counts.headers["cache-control"] == "no-store", "never kept by Cloudflare nor by browsers"
     assert counts.headers["access-control-allow-origin"] == SITE
     # The address goes to siteverify, never into the store
     assert turnstile.calls[0] == ("secret-key", "good", "203.0.113.7")

@@ -2,7 +2,8 @@
 https://opendata.unytics.io/api/ here):
 
     GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, threshold}: the published
-                                          artifacts only; Cache-Control 60 s (Cloudflare keeps it at the edge)
+                                          artifacts only; no-store (neither Cloudflare nor browsers keep it); each
+                                          instance keeps it COUNTS_CACHE_S in memory, dropped at its votes and reports
     POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back. The
                                           answer carries the new count (the page asks nothing else) and a header
                                           Server-Timing (verify: siteverify, store: Firestore, total), also logged
@@ -45,7 +46,7 @@ from .store import REPORT_REASONS, ArtifactStore, StoreUnavailable
 log = logging.getLogger("oda_mcp.api")
 SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 MAX_BODY = 4096
-COUNTS_TTL_S = 60
+COUNTS_CACHE_S = 3  # in memory, per instance; a vote or a report on the instance drops it at once
 NO_STORE = {"Cache-Control": "no-store"}
 
 # (secret, token, remote address) -> the answer of siteverify ({success, hostname, action, ...})
@@ -101,7 +102,7 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
     async def counts(request: Request) -> Response:
         if not ready:
             return off(request)
-        if time.monotonic() - cache["at"] > COUNTS_TTL_S / 2 or cache["body"] is None:
+        if time.monotonic() - cache["at"] > COUNTS_CACHE_S or cache["body"] is None:
             try:
                 every = await run_in_threadpool(store.counts)  # type: ignore[union-attr]
             except StoreUnavailable as error:
@@ -112,7 +113,7 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
                                            for aid, c in sorted(every.items()) if aid in ids},
                              "threshold": settings.report_threshold}
             cache["at"] = time.monotonic()
-        return answer(request, cache["body"], headers={"Cache-Control": f"public, max-age={COUNTS_TTL_S}, s-maxage={COUNTS_TTL_S}"})
+        return answer(request, cache["body"])  # no-store: a reader who reloads after a vote sees it
 
     async def checked(request: Request, action: str, timing: dict[str, float]) -> tuple[str, dict] | JSONResponse:
         """The id and the body of a POST, once every guard passed; or the refusal. `timing` gets the duration of

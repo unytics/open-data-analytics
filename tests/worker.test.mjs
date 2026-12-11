@@ -1,7 +1,7 @@
 // The routing of the Worker of opendata.unytics.io/mcp (cloudflare/worker.js): node --test tests/worker.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { NO_EDGE_CACHE, EDGE_CACHE_COUNTS, COUNTS_BROWSER } from '../cloudflare/worker.js';
+import worker, { NO_EDGE_CACHE, BROWSER } from '../cloudflare/worker.js';
 
 const ORIGIN = 'https://opendata-mcp-123.europe-west1.run.app';
 
@@ -34,7 +34,7 @@ test('/mcp and the paths under it go to the server, path and query string kept',
     const { forwarded, options } = await call(from);
     assert.equal(forwarded.length, 1, from);
     assert.equal(forwarded[0].url, to);
-    assert.deepEqual(options[0].cf, NO_EDGE_CACHE, 'never kept at the edge');
+    assert.equal(options[0].cache, 'no-store', 'never read from nor kept in the cache of the zone');
   }
 });
 
@@ -45,6 +45,7 @@ test('other paths of the route go to the static site, untouched', async () => {
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].url, url, 'same address: GitHub Pages');
     assert.equal(options[0].cf, undefined, 'the cache rules of the zone apply to the site');
+    assert.equal(options[0].cache, undefined);
     assert.equal(response.headers.get('Cache-Control'), 'max-age=7200');
   }
 });
@@ -106,7 +107,7 @@ test('without MCP_ORIGIN, /mcp answers 503 and the site still works', async () =
 test('/api/ goes to the server too; other paths of its route go to the site', async () => {
   for (const [from, to] of [
     ['https://opendata.unytics.io/api/artifacts/co2-emissions-world/vote', `${ORIGIN}/api/artifacts/co2-emissions-world/vote`],
-    ['https://opendata.unytics.io/api/counts?x=1', `${ORIGIN}/api/counts`],
+    ['https://opendata.unytics.io/api/counts?x=1', `${ORIGIN}/api/counts?x=1`],
   ]) {
     const { forwarded } = await call(from, { method: from.endsWith('vote') ? 'POST' : 'GET', body: from.endsWith('vote') ? '{}' : undefined });
     assert.equal(forwarded[0].url, to, from);
@@ -118,20 +119,27 @@ test('/api/ goes to the server too; other paths of its route go to the site', as
   }
 });
 
-test('GET /api/counts: 60 s at the edge, no-cache for browsers (never the max-age of the zone); every other answer of /api is never cached', async () => {
-  const upstream = () => new Response('{"artifacts":{}}', { headers: { 'Cache-Control': 'public, max-age=60, s-maxage=60' } });
-  const { response, options } = await call('https://opendata.unytics.io/api/counts', { upstream });
-  assert.deepEqual(options[0].cf, EDGE_CACHE_COUNTS);
-  assert.equal(EDGE_CACHE_COUNTS.cacheTtlByStatus['200-299'], 60);
-  assert.equal(EDGE_CACHE_COUNTS.cacheTtlByStatus['300-599'], -1, 'an error is never kept at the edge');
-  assert.equal(response.headers.get('Cache-Control'), COUNTS_BROWSER);
-  assert.equal(COUNTS_BROWSER, 'no-cache', 'the Browser Cache TTL of the zone never raises no-cache');
+test('every /api answer bypasses the cache of the zone, GET /api/counts included, and is no-store for browsers', async () => {
+  assert.deepEqual(NO_EDGE_CACHE, { cache: 'no-store' });
+  assert.equal(BROWSER, 'no-store', 'the Browser Cache TTL of the zone never raises no-store');
+  const upstream = () => new Response('{"artifacts":{}}', { headers: { 'Cache-Control': 'public, max-age=60, s-maxage=60', Expires: 'x' } });
+  for (const method of ['GET', 'HEAD']) {
+    const { response, forwarded, options } = await call('https://opendata.unytics.io/api/counts', { method, upstream });
+    assert.equal(forwarded[0].url, `${ORIGIN}/api/counts`);
+    assert.equal(options[0].cache, 'no-store', `${method} /api/counts: no lookup, no store at the edge`);
+    assert.equal(options[0].cf, undefined, 'no edge TTL of any kind');
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('Expires'), null);
+  }
 
   const failing = () => new Response('{}', { status: 503, headers: { 'Cache-Control': 'public, max-age=60' } });
   const { response: down } = await call('https://opendata.unytics.io/api/counts', { upstream: failing });
-  assert.equal(down.headers.get('Cache-Control'), 'no-store', 'an error is never kept');
+  assert.equal(down.status, 503);
+  assert.equal(down.headers.get('Cache-Control'), 'no-store');
 
-  const { response: vote, options: voteOptions } = await call('https://opendata.unytics.io/api/artifacts/x/vote', { method: 'POST', body: '{}', upstream });
-  assert.deepEqual(voteOptions[0].cf, NO_EDGE_CACHE, 'a POST bypasses the cache');
-  assert.equal(vote.headers.get('Cache-Control'), 'no-store');
+  for (const path of ['vote', 'report']) {
+    const { response, options } = await call(`https://opendata.unytics.io/api/artifacts/x/${path}`, { method: 'POST', body: '{}', upstream });
+    assert.equal(options[0].cache, 'no-store', `a POST ${path} bypasses the cache`);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  }
 });
