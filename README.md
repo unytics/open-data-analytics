@@ -89,8 +89,8 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   version" block, for search engines, Pagefind and screen readers) and a "Download the HTML" link.
 - **The page to download**, `/artifacts/<id>/<id>.html`: a whole page of its own (`bi-components.js` deferred in
   `<head>`, then the fragment and the attributions), which works anywhere, opened from disk too.
-- **The gallery** (`/`): what the site holds, with no technical detail, a call to action ("Build your own from
-  Claude", then promote it in the gallery) and the address of the MCP connector at the top, then a catalogue: the
+- **The gallery** (`/`): what the site holds, with no technical detail, a hero at the top (call to action "Analyze open
+  data from Claude", leading to "Use it in Claude" and the address of the MCP connector), then a catalogue: the
   Pagefind search, filters by topic and language (topics come from the tags of `meta.yaml`, `TOPICS` in
   `build_site.py`; `host.js` hides the other cards, nothing is fetched), compact rows of dashboards, and "Use it in
   Claude" in three steps. Pagefind builds one index for both languages (`pagefind.yml`), so a search from any page
@@ -103,8 +103,8 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   DuckDB-WASM, one HTML file per dashboard written with BI Components, the sandbox, the sources, the path from Claude
   to a pull request labelled `artifact`); linked from the hero and the footer.
 - **Hero** of the home page: the logo of Open Data Analytics (`static/logo.svg`, the amber hexagon of unytics.io and
-  of `og-image.png`), the headline, one short line, "Build your own from Claude" and "Our vision", the address of the
-  connector with its Copy button, "How it works", and a capture of a real dashboard (`HERO_SHOT` of `build_site.py`),
+  of `og-image.png`), the headline, one short line, "Analyze open data from Claude" (to "Use it in Claude", with the address
+  of the connector and its Copy button) and "Our vision", "How it works", and a capture of a real dashboard (`HERO_SHOT` of `build_site.py`),
   light and dark, WebP 720/1440 with a JPEG fallback, linked to its page; made by `scripts/brand_assets.mjs --only hero`.
 - **Favicons and sharing**: every page of the Host has the favicons of `static/` (the cyan mark of the header,
   `favicon.svg`), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with

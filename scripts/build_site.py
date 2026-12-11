@@ -6,7 +6,7 @@ The site is one Host (assets/host.js, see scripts/host.js) on every page, with n
 artifact is a fragment (artifacts/<id>/dashboard.html) that the Host shows with embedDashboard of BI Components in a
 sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 
-- /index.html: the gallery: the hero (the promise, the calls to action, the address of the connector, the capture of a
+- /index.html: the gallery: the hero (the promise, the calls to action, the capture of a
   dashboard), the Pagefind search, filters by topic and language
   (host.js), compact rows of dashboards (thumbnail, title, description, language, topics, sources), how to use it in Claude;
 - /artifacts/<id>/index.html: the page of an artifact, for direct links, search engines and Pagefind: its title,
@@ -72,7 +72,10 @@ INTER = BI_COMPONENTS_BASE + "inter.woff2"
 # other files are made from them by scripts/brand_assets.mjs, with captures of a real dashboard of the site.
 STATIC_DIR = ROOT / "static"
 SITE_NAME = "Open Data Analytics"
-HEADLINE = "Open data, analyzed from your Claude or ChatGPT"
+HEADLINE = "Analyze open data from your Claude or ChatGPT"
+# The headline in the hero: "Claude or ChatGPT" kept on one line (no orphan word, on a phone too)
+KEEP = "Claude or ChatGPT"
+HEADLINE_HTML = HEADLINE.replace(KEEP, f'<span class="nowrap">{KEEP}</span>')
 SITE_DESCRIPTION = ("Find and analyze public data from your own Claude or ChatGPT with one MCP connector, then propose your "
                     "dashboard to the gallery: each proposal is reviewed before it is published for everyone.")
 OG_IMAGE = ("/og-image.png", 1200, 630, "Open Data Analytics: a dashboard of the gallery, the logo and the title")
@@ -292,7 +295,7 @@ footer.site .links{{display:flex;flex-direction:column;gap:6px}}
 @media(prefers-reduced-motion:reduce){{.card img{{transition:none}}.card:hover img{{transform:none}}}}
 """
 
-# The home page is a catalogue: the promise and the connector at the top, filters in a side column (a row of chips
+# The home page is a catalogue: the hero at the top, filters in a side column (a row of chips
 # on a phone), compact rows of dashboards, then how to use the gallery from Claude.
 HOME_CSS = """
 .prose>*{max-width:72ch}
@@ -328,13 +331,14 @@ HOME_CSS = """
 .prose ol{padding-left:1.3em}
 .prose li{margin:0 0 10px}
 /* The hero of the home page, after the image for social networks: on a pale tint, the logo, the promise, the calls to
-   action and the address of the connector on the left; on the right, a real dashboard in a window that runs off the
-   edge of the screen (the band clips it). Below 860 px, one column: the text, then the window, whole. */
+   action on the left; on the right, a real dashboard in a window that runs off the edge
+   of the screen (the band clips it). Below 860 px, one column: the text, then the window, whole. */
 .hero{background:var(--tint);border-bottom:1px solid var(--rule);overflow:hidden}
 .hero>.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:32px 56px;align-items:center;padding-top:clamp(28px,5vw,64px);padding-bottom:clamp(32px,5vw,64px)}
 .hero .brand{display:flex;align-items:center;gap:10px;margin:0 0 18px;font-weight:700;font-size:17px;letter-spacing:-.01em}
 .hero .brand img{display:block;width:34px;height:34px}
-.hero h1{font-size:clamp(32px,4.6vw,56px);line-height:1.04;letter-spacing:-.03em;margin:0 0 18px;max-width:14ch}
+.hero h1{font-size:clamp(32px,4.6vw,56px);line-height:1.04;letter-spacing:-.03em;margin:0 0 18px;max-width:15ch;text-wrap:balance}
+.nowrap{white-space:nowrap}
 .hero .lede{margin:0;max-width:44ch;font-size:clamp(17px,1.7vw,20px);line-height:1.45}
 .hero .cta{margin-top:26px}
 .hero .cta .btn{min-height:48px;padding:0 20px}
@@ -342,11 +346,6 @@ HOME_CSS = """
 .hero .btn.ghost:hover{background:var(--panel)}
 .hero .more{margin:16px 0 0;font-size:15px}
 .hero .more a{font-weight:600}
-.connector{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:22px 0 0;font-size:14px;color:var(--muted);max-width:480px}
-.connector label{flex:none;font-weight:600;color:var(--ink)}
-.connector .copy{flex:1 1 260px;margin:0}
-.connector .copy input{background:var(--bg);min-height:38px;font-size:13px}
-.connector .copy .btn{min-height:38px;font-size:14px;padding:0 14px}
 .shot{display:block;width:min(780px,62vw);color:inherit;text-decoration:none;border-radius:14px}
 .shot .window{display:block;border-radius:14px;overflow:hidden;background:var(--bg);border:1px solid var(--rule);box-shadow:0 24px 60px -18px rgba(15,23,42,.35),0 2px 6px rgba(15,23,42,.08);transition:transform .2s,box-shadow .2s}
 .shot:hover .window{transform:translateY(-3px);box-shadow:0 30px 70px -18px rgba(15,23,42,.42),0 2px 6px rgba(15,23,42,.08)}
@@ -364,7 +363,7 @@ HOME_CSS = """
 /* the band ends the hero: no second rule above the catalogue */
 .hero+.page .finder{border-top:0;padding-top:0}
 @media(max-width:860px){.hero>.wrap{grid-template-columns:minmax(0,1fr)}.shot{width:100%}.hero h1{max-width:none}}
-@media(max-width:480px){.hero .cta .btn{flex:1 1 100%}.connector .copy{flex-basis:100%}}
+@media(max-width:480px){.hero .cta .btn{flex:1 1 100%}}
 @media(prefers-reduced-motion:reduce){.shot .window{transition:none}.shot:hover .window{transform:none}}
 .finder{border-top:1px solid var(--rule);padding-top:24px}
 .catalog{display:grid;grid-template-columns:220px minmax(0,1fr);gap:20px 40px;margin-top:20px}
@@ -598,11 +597,10 @@ def hero(artifacts: dict[str, dict]) -> str:
     return f"""<section class="hero" aria-labelledby="hero-title"><div class="wrap">
 <div class="pitch">
 <p class="brand"><img src="/logo.svg" width="34" height="34" alt="">{SITE_NAME}</p>
-<h1 id="hero-title">{HEADLINE}</h1>
+<h1 id="hero-title">{HEADLINE_HTML}</h1>
 <p class="lede">Explore public data with one connector in your Claude or ChatGPT. Propose your dashboard from Claude,
 no repository needed: it is reviewed, then published for everyone.</p>
-<div class="cta"><a class="btn" href="#claude">Build your own from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
-<div class="connector"><label for="oda-mcp-url-top">Connector</label><div class="copy"><input id="oda-mcp-url-top" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url-top">Copy</button></div></div>
+<div class="cta"><a class="btn" href="#claude">Analyze open data from Claude</a><a class="btn ghost" href="/vision/">Our vision</a></div>
 <p class="more"><a href="/how-it-works/">How it works</a></p>
 </div>
 {hero_shot(artifacts)}
@@ -710,7 +708,7 @@ opened, downloaded or reused from Claude.</li>
 <p>The connector is a standard MCP server, so ChatGPT can use it too for the analysis. We have tested this path in
 Claude only, and the live dashboard in the conversation is a Claude artifact: proposing a dashboard is, for now, a
 path for Claude.</p>
-<p class="cta"><a class="btn" href="/#claude">Build your own from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
+<p class="cta"><a class="btn" href="/#claude">Analyze open data from Claude</a><a class="btn ghost" href="/how-it-works/">How it works</a></p>
 </div>"""
     return layout("Vision: Open Data Analytics", body, csp=csp, path="/vision/", pagefind_body=True, section="vision",
                   description="Anyone should be able to analyze open data from their own Claude or ChatGPT, then propose a dashboard "
@@ -744,7 +742,7 @@ the web for a dataset, queries it with DuckDB and draws a live dashboard in the 
 propose the dashboard to the gallery, it opens a pull request on <a href="{REPO_URL}/pulls">GitHub</a>, labelled
 <code>artifact</code>. The checks of the gallery render it (no error, light and dark), a person reviews it, and once
 merged it is published here. You can also <a href="{CONTRIBUTING_URL}">add one by hand</a>.</p>
-<p class="cta"><a class="btn" href="/#claude">Build your own from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
+<p class="cta"><a class="btn" href="/#claude">Analyze open data from Claude</a><a class="btn ghost" href="/">See the dashboards</a></p>
 </div>"""
     return layout("How it works: Open Data Analytics", body, csp=csp, path="/how-it-works/", pagefind_body=True,
                   description="How the dashboards of the gallery are computed in your browser, written with BI Components, "

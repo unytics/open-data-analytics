@@ -79,15 +79,16 @@ if (cards.length !== artifactIds.length) problems.push(`gallery shows ${cards.le
 for (const c of cards) if (!c.img) problems.push(`thumbnail of "${c.title}" does not load`);
 if (SHOTS) await page.screenshot({ path: join(SHOTS, 'gallery.png'), fullPage: true });
 
-// The hero: a capture of a real dashboard (WebP), linked to its page, and the address of the connector
+// The hero: a capture of a real dashboard (WebP), linked to its page; the address of the connector in #claude, where
+// "Analyze open data from Claude" leads
 const hero = await page.evaluate(() => {
   const img = document.querySelector('.hero .shot .light img');
   return { href: document.querySelector('.hero a.shot')?.getAttribute('href'), loaded: Boolean(img?.complete && img.naturalWidth),
-    src: img?.currentSrc || '', connector: document.getElementById('oda-mcp-url-top')?.value || '' };
+    src: img?.currentSrc || '', connector: document.querySelector('#claude #oda-mcp-url')?.value || '' };
 });
 if (!hero.loaded || !hero.src.endsWith('.webp')) problems.push(`the capture of the hero does not load as WebP: ${hero.src}`);
 if (!hero.href || !artifactIds.includes(hero.href.split('/')[2])) problems.push(`the capture of the hero links to ${hero.href}, not to an artifact`);
-if (!hero.connector.endsWith('/mcp')) problems.push('no address of the connector in the hero');
+if (!hero.connector.endsWith('/mcp')) problems.push('no address of the connector in "Use it in Claude" (#claude)');
 
 // Search: a word of a source title, then the source filter
 await page.waitForSelector('.pagefind-ui__search-input', { timeout: 15000 }).catch(() => problems.push('no search box (Pagefind)'));

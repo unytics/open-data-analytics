@@ -36,7 +36,8 @@ const MAX_OG = 300_000;
 const ONLY = new Set(opt('--only', 'icons,og,hero').split(','));
 const HERO_W = 1440, HERO_H = 940; // HERO_SHOT of build_site.py
 const MAX_HERO = 250_000;
-const HEADLINE = 'Open data, analyzed from your Claude or ChatGPT'; // HEADLINE of build_site.py
+const HEADLINE = 'Analyze open data from your Claude or ChatGPT'; // HEADLINE of build_site.py
+const KEEP = 'Claude or ChatGPT'; // on one line (KEEP of build_site.py)
 
 // The colours of BI Components on the site (BASE_CSS of build_site.py) and the version of its font
 const INK = '#0f172a', MUTED = '#475569', ACCENT = '#0e7490', TINT = '#ecf8fb', RULE = '#e2e8f0';
@@ -142,7 +143,7 @@ p{font-size:24px;line-height:1.38;color:${MUTED};margin:0}
 <div class="stripe"></div>
 <div class="left">
 <div class="brand"><img class="logo" src="${logoUrl}" alt="">Open Data Analytics</div>
-<h1>${HEADLINE}</h1>
+<h1>${HEADLINE.replace(KEEP, `<span style="white-space:nowrap">${KEEP}</span>`)}</h1>
 <p>Public data, live dashboards, reviewed and shared with everyone.</p>
 </div>
 <div class="foot"><span>opendata.unytics.io</span><span>·</span><span>Made with <b>BI Components</b></span></div>
