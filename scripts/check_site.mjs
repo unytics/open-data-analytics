@@ -15,7 +15,7 @@
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
-import { fakeApi } from './test_api.mjs';
+import { fakeApi, noTurnstile } from './test_api.mjs';
 import { readFile, stat, readdir, mkdir } from 'node:fs/promises';
 import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,6 +51,7 @@ async function open(options = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...options });
   // Audience measurement (deploy build only) is never sent from a test
   await ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
+  await noTurnstile(ctx);  // test_api.mjs
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'error') problems.push(`console error on ${page.url()}: ${m.text().slice(0, 300)}`); });
   page.on('pageerror', e => problems.push(`uncaught on ${page.url()}: ${e.message}`));

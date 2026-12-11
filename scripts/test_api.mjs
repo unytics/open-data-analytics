@@ -20,3 +20,8 @@ export function fakeApi(req, res) {
   }
   return true;
 }
+
+// Turnstile (loaded by the Host at the display of every page with vote buttons, on a site built with the site key) is
+// never asked from these tests: its script is answered empty, the Host then shows the votes without a challenge and the
+// tests never vote. scripts/check_community.mjs simulates it.
+export const noTurnstile = (ctx) => ctx.route('https://challenges.cloudflare.com/**', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));

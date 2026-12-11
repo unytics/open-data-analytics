@@ -432,12 +432,15 @@ still a pull request reviewed by a person.
   page. They are written only when the build has the site key of the Turnstile widget (`ODA_TURNSTILE_SITE_KEY`,
   from the secret `TURNSTILE_SITE_KEY` set by Terraform), hidden, and shown only once `GET /api/counts` answers: if
   the API does not answer, the gallery is exactly as without them. The challenge (Cloudflare Turnstile, managed mode:
-  a checkbox only when Cloudflare asks for one) is loaded when the reader shows the intent to vote or report (points
-  at, focuses or touches a vote button or the Send button of a report), never at the display of a page: most readers
-  never vote, and a token expires after 300 s. Its token is then ready before the click (a challenge takes 2 to 3 s);
-  a token serves once, a new one is prepared after use. A vote is optimistic: the button and its count change at the
-  click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
-  again), or come back with a discreet note. The CSP allows `https://challenges.cloudflare.com` (script and frame);
+  a checkbox only when Cloudflare asks for one) is rendered as soon as `/api/counts` answers on a page with vote
+  buttons, and kept: a token is ready before any click (a challenge takes 2 to 3 s), one valid unused token at all
+  times (a token serves once, a new one is asked for right after use, and one is renewed before its 300 s). The
+  Report box gets its own widget when the reader opens it. A vote is optimistic: the button and its count change at
+  the click, then are confirmed by the answer of the POST (which carries the new count: `/api/counts` is not asked
+  again), or come back with a discreet note. A reload or a navigation right after the click does not lose it: the
+  POST is sent with `keepalive` (the browser finishes it after the page is gone), and the vote not yet confirmed is
+  kept in `localStorage` (`oda-vote-pending`), shown by the next page and sent again (one vote per reader on the
+  server: twice changes nothing). The CSP allows `https://challenges.cloudflare.com` (script and frame);
   `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
   `GET /api/counts` (votes, reports and `hidden` of every published artifact; never cached by Cloudflare: the
