@@ -14,6 +14,8 @@
 //   setState({ theme }), without reloading it.
 // - What goes wrong (a table that cannot be loaded, a query refused, a script of the artifact that throws) is written
 //   to the console, and kept in window.odaHost.problems: scripts/render.mjs fails on it.
+// - Community (only when the page has the site key of Turnstile, <meta name="oda-turnstile">): votes, Popular / Recent
+//   sorting and reports, through /api/ of the server (mcp/oda_mcp/api.py). See "Community" at the end of this file.
 import { embedDashboard, createDuckDBEngine } from '__BI_COMPONENTS_HOST__';
 
 const root = document.documentElement;
@@ -149,6 +151,7 @@ function render() {
   const search = document.getElementById('search');
   if (search) mountSearch(search);
   if (document.querySelector('.card')) warm();
+  showCommunity();
 }
 
 // --- Filters of the gallery and the address of the connector --------------------------------------------------
@@ -161,7 +164,8 @@ function applyFilters() {
   let shownCards = 0;
   for (const card of document.querySelectorAll('[data-oda-cards] .card')) {
     const ok = (!chosen.topic || (card.dataset.topics || '').split(' ').includes(chosen.topic))
-      && (!chosen.lang || card.dataset.lang === chosen.lang);
+      && (!chosen.lang || card.dataset.lang === chosen.lang)
+      && card.dataset.odaHidden !== 'true';  // reported by readers, until a maintainer decides (Community)
     card.hidden = !ok;
     if (ok) shownCards += 1;
   }
@@ -245,6 +249,174 @@ addEventListener('popstate', () => navigate(new URL(location.href), false));
 new MutationObserver(() => dashboard?.setState({ theme: { mode: theme() } }))
   .observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 
+// --- Community: votes, Popular / Recent, reports -----------------------------------------------------------------
+//
+// Only when the page has the site key of the Turnstile widget (<meta name="oda-turnstile">, written by the build when
+// it has the key). Every control is written hidden and shown only once GET /api/counts answers: if the API does not
+// answer (not deployed yet, down), nothing is shown and nothing else changes. The challenge (Turnstile, managed mode:
+// a checkbox only when Cloudflare asks for one) is loaded at the first vote or report, never before. No cookie: the
+// server keeps a salted fingerprint, never the address; this browser remembers its own votes in localStorage
+// (oda-votes), only to show the pressed state of the buttons. An artifact that readers reported (hidden in the counts)
+// leaves the gallery; its page stays, with a banner.
+
+const TURNSTILE_JS = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+const VOTES_KEY = 'oda-votes';
+const siteKey = () => document.querySelector('meta[name="oda-turnstile"]')?.content || '';
+let counts = null;
+let countsLoad = null;
+let sortBy = 'recent';
+let turnstileLoad = null;
+
+function myVotes() {
+  try { return new Set(JSON.parse(localStorage.getItem(VOTES_KEY) || '[]')); } catch { return new Set(); }
+}
+
+function remember(id, on) {
+  const votes = myVotes();
+  if (on) votes.add(id); else votes.delete(id);
+  try { localStorage.setItem(VOTES_KEY, JSON.stringify([...votes])); } catch { /* private mode: the state is not kept */ }
+}
+
+function loadCounts() {
+  countsLoad ??= fetch('/api/counts', { headers: { accept: 'application/json' } })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => { counts = data && typeof data.artifacts === 'object' ? data.artifacts : null; return counts; })
+    .catch(() => null);
+  return countsLoad;
+}
+
+function sortCards() {
+  const list = document.querySelector('[data-oda-cards]');
+  if (!list) return;
+  const votes = (card) => counts?.[card.dataset.id]?.votes || 0;
+  const recent = (a, b) => (b.dataset.created || '').localeCompare(a.dataset.created || '') || (b.dataset.id || '').localeCompare(a.dataset.id || '');
+  const cards = [...list.querySelectorAll('.card')];
+  cards.sort(sortBy === 'popular' ? (a, b) => votes(b) - votes(a) || recent(a, b) : recent);
+  list.append(...cards);
+}
+
+function showVotes(id) {
+  const mine = myVotes();
+  for (const button of document.querySelectorAll('[data-oda-vote]')) {
+    if (id && button.dataset.odaVote !== id) continue;
+    const n = counts?.[button.dataset.odaVote]?.votes || 0;
+    button.querySelector('[data-oda-votes]').textContent = String(n);
+    button.setAttribute('aria-pressed', mine.has(button.dataset.odaVote) ? 'true' : 'false');
+    button.hidden = false;
+  }
+}
+
+function showCommunity() {
+  if (!siteKey() || !document.querySelector('[data-oda-vote], [data-oda-report], [data-oda-sorts]')) return;
+  loadCounts().then((data) => {
+    if (!data) return;  // the API does not answer: no button, nothing else changes
+    showVotes();
+    for (const card of document.querySelectorAll('[data-oda-cards] .card')) card.dataset.odaHidden = data[card.dataset.id]?.hidden ? 'true' : 'false';
+    for (const element of document.querySelectorAll('[data-oda-sorts], [data-oda-report], [data-oda-community-note]')) element.hidden = false;
+    const marker = document.querySelector('[data-oda-artifact]');
+    const banner = document.querySelector('[data-oda-hidden-banner]');
+    if (banner && marker) banner.hidden = !data[marker.dataset.odaArtifact]?.hidden;
+    for (const button of document.querySelectorAll('[data-oda-sort]')) button.setAttribute('aria-pressed', button.dataset.odaSort === sortBy ? 'true' : 'false');
+    sortCards();
+    if (document.querySelector('[data-oda-cards]')) applyFilters();
+  });
+}
+
+function loadTurnstile() {
+  turnstileLoad ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = TURNSTILE_JS;
+    script.async = true;
+    script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('The challenge could not be loaded.')));
+    script.onerror = () => { turnstileLoad = null; reject(new Error('The challenge could not be loaded.')); };
+    document.head.append(script);
+  });
+  return turnstileLoad;
+}
+
+// The answer of a Turnstile challenge for `action` (vote or report), in a box next to `near`, removed afterwards
+async function challenge(near, action) {
+  const turnstile = await loadTurnstile();
+  const box = document.createElement('div');
+  box.className = 'challenge';
+  near.after(box);
+  let widget = null;
+  try {
+    return await new Promise((resolve, reject) => {
+      widget = turnstile.render(box, {
+        sitekey: siteKey(), action, theme: theme(), appearance: 'interaction-only',
+        callback: resolve,
+        'error-callback': () => { reject(new Error('The challenge failed: reload the page and try again.')); return true; },
+        'expired-callback': () => reject(new Error('The challenge expired: try again.')),
+      });
+    });
+  } finally {
+    try { if (widget !== null) turnstile.remove(widget); } catch { /* already gone */ }
+    box.remove();
+  }
+}
+
+async function post(id, what, body) {
+  const response = await fetch(`/api/artifacts/${encodeURIComponent(id)}/${what}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  return data;
+}
+
+async function vote(button) {
+  const id = button.dataset.odaVote;
+  const on = button.getAttribute('aria-pressed') !== 'true';
+  button.setAttribute('aria-busy', 'true');
+  try {
+    const token = await challenge(button, 'vote');
+    const data = await post(id, 'vote', { token, vote: on });
+    counts = { ...(counts || {}), [id]: { ...(counts?.[id] || {}), votes: data.votes } };
+    remember(id, data.voted);
+    showVotes(id);
+    button.title = data.voted ? 'You voted for this dashboard (click again to take it back)' : 'Vote for this dashboard';
+  } catch (error) {
+    button.title = error.message;
+    console.warn(`[open-data-analytics] vote: ${error.message}`);
+  } finally {
+    button.removeAttribute('aria-busy');
+  }
+}
+
+async function sendReport(send) {
+  const box = send.closest('[data-oda-report]');
+  const status = box.querySelector('[data-oda-report-status]');
+  send.disabled = true;
+  status.textContent = '';
+  try {
+    const token = await challenge(send, 'report');
+    await post(box.dataset.odaReport, 'report', { token, reason: box.querySelector('select').value });
+    status.textContent = 'Thank you: a maintainer will look at it.';
+  } catch (error) {
+    status.textContent = error.message;
+    send.disabled = false;
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const sort = event.target.closest?.('[data-oda-sort]');
+  if (sort) {
+    sortBy = sort.dataset.odaSort;
+    for (const button of document.querySelectorAll('[data-oda-sort]')) button.setAttribute('aria-pressed', button === sort ? 'true' : 'false');
+    sortCards();
+    return;
+  }
+  const button = event.target.closest?.('[data-oda-vote]');
+  if (button) {
+    event.preventDefault();
+    if (button.getAttribute('aria-busy') !== 'true') vote(button);
+    return;
+  }
+  const send = event.target.closest?.('[data-oda-report-send]');
+  if (send) sendReport(send);
+});
+
 window.odaHost = {
   events,
   problems,
@@ -252,5 +424,6 @@ window.odaHost = {
   get engine() { return engine; },
   get dashboard() { return dashboard; },
   get shown() { return shown; },
+  get counts() { return counts; },
 };
 render();

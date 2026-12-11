@@ -5,9 +5,9 @@ A gallery of dashboards on open data, published at **https://opendata.unytics.io
 Each dashboard is an HTML fragment written with [BI Components](https://unytics.io/bi-components/)
 ([GitHub](https://github.com/unytics/bi-components)): HTML tags such as `<bar-chart>` or `<score-card>` and a
 `<source-table>` pointing at a public file. The site is one Host page that shows each dashboard in a sandboxed frame;
-the visitor's browser downloads the data and computes every figure with DuckDB-WASM; the gallery has no server and no
-database. Git is the only database:
-the catalog of sources, the dashboards and the small Parquet mirrors all live in this repository.
+the visitor's browser downloads the data and computes every figure with DuckDB-WASM. Git is the only database of the
+content: the catalog of sources, the dashboards and the small Parquet mirrors all live in this repository. Only the
+votes and reports of readers live outside it, in Firestore (see [Community](#community-votes-sorting-reports)).
 
 An MCP server, **https://opendata.unytics.io/mcp**, lets Claude (or any MCP client) search the catalog, analyse
 open data with DuckDB, draw a live dashboard in the conversation, and propose it to the gallery as a pull request
@@ -43,8 +43,9 @@ static/use-in-claude/          captures of the guide /use-in-claude/ (see "The g
 tests/                         pytest: rules, schemas, build; worker.test.mjs: routing of the Worker;
                                render.test.mjs: render.mjs fails on broken fixtures, the sandbox holds
 mcp/                           the MCP server (Python, FastMCP), its Dockerfile and its tests
-cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp (deployed by
-                               Terraform, in unytics/terraform)
+cloudflare/                    the Worker that serves the MCP server at opendata.unytics.io/mcp and its API at
+                               /api/ (deployed by Terraform, in unytics/terraform)
+scripts/check_community.mjs    votes, sorting, reports of the gallery in a browser (API and Turnstile simulated)
 prompts/daily-artifact.md      the prompt of a daily task that proposes one new dashboard
 .github/workflows/             ci.yml (job "ci", the required check), deploy.yml (GitHub Pages),
                                deploy-mcp.yml (Cloud Run)
@@ -392,11 +393,16 @@ manual step on Google Cloud, Cloudflare or GitHub.
   repository `opendata`, the secret `opendata-mcp-github-token` in Secret Manager (the GitHub token of `save_artifact`;
   its value is set in Secret Manager, never in GitHub), and the deployment account `opendata-deployer`, which the
   workflows of this repository impersonate through Workload Identity Federation (no key).
+- **Google Cloud**, community features: the Firestore database `opendata` (native mode, europe-west1; the runtime
+  account may read and write it, and no other database) and the secret `opendata-mcp-turnstile-secret` (the
+  Turnstile secret key, read by the runtime account only).
 - **Cloudflare**: the DNS record of opendata.unytics.io (proxied, SSL full), the Worker `opendata-mcp-router` and its
-  route `opendata.unytics.io/mcp*`. Its source is `cloudflare/worker.js` of this repository at the commit pinned in
+  routes `opendata.unytics.io/mcp*` and `opendata.unytics.io/api/*`, the Turnstile widget of the gallery (managed
+  mode, this hostname only). Its source is `cloudflare/worker.js` of this repository at the commit pinned in
   unytics/terraform: to publish a change of the Worker, change that pinned commit there. No Cloudflare token here.
 - **GitHub**: the four secrets `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_DEPLOYER_SERVICE_ACCOUNT`,
-  `GCP_WORKLOAD_IDENTITY_PROVIDER`, the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
+  `GCP_WORKLOAD_IDENTITY_PROVIDER`, the secret `TURNSTILE_SITE_KEY` (a public value: the site key, read by the build
+  of the site; it exists only once the database and the secret key are ready), the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
   and status check **`ci`** required, no force push, no deletion) and GitHub Pages (custom domain).
 
 What this repository deploys:
@@ -406,10 +412,81 @@ What this repository deploys:
   `mcp/Dockerfile`, pushes it to Artifact Registry (`europe-west1-docker.pkg.dev/<project>/opendata/opendata-mcp`),
   deploys a new revision of the Cloud Run service `opendata-mcp` as `opendata-mcp` (0 to 2 instances, 2 CPU,
   4 GiB: DuckDB 1 GB plus the download cache, which Cloud Run keeps in memory; 300 s timeout;
-  `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-mcp-github-token`), then
+  `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-mcp-github-token`; once
+  `TURNSTILE_SITE_KEY` exists, `TURNSTILE_SECRET` from `opendata-mcp-turnstile-secret` and
+  `ODA_FIRESTORE_DATABASE=opendata`), then
   runs a smoke test (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query). It fails at its
   first step, with the names of the missing secrets, when the `GCP_*` secrets are not set. It never runs on a pull
   request: `ci` does not depend on it.
+
+## Community: votes, sorting, reports
+
+Readers vote for the dashboards they find useful, sort the gallery by **Popular** or **Recent**, and **report** a
+dashboard that looks wrong. The community ranks and flags; publication itself does not change: every dashboard is
+still a pull request reviewed by a person.
+
+### How it works
+
+- **Site** (`scripts/build_site.py`, `scripts/host.js`): a vote button with its count on each card and artifact page,
+  the Popular / Recent buttons of the gallery, a discreet Report button (a reason from a short list) on each artifact
+  page. They are written only when the build has the site key of the Turnstile widget (`ODA_TURNSTILE_SITE_KEY`,
+  from the secret `TURNSTILE_SITE_KEY` set by Terraform), hidden, and shown only once `GET /api/counts` answers: if
+  the API does not answer, the gallery is exactly as without them. The challenge (Cloudflare Turnstile, managed mode:
+  a checkbox only when Cloudflare asks for one) is loaded at the first vote or report, never before. The CSP allows
+  `https://challenges.cloudflare.com` (script and frame); `/api/` is the site itself.
+- **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
+  `GET /api/counts` (votes, reports and `hidden` of every published artifact; `Cache-Control: public, max-age=60,
+  s-maxage=60`, kept 60 s by Cloudflare), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
+  takes the vote back), `POST /api/artifacts/{id}/report` (`{token, reason}`, reasons `wrong-data`, `licence`,
+  `personal-data`, `offensive`, `spam`, `other`). Every POST needs the answer of the challenge (`token`), checked
+  with Cloudflare (siteverify, hostname and action) before anything is written; POSTs are never cached. Limits per
+  address (10 a minute) and for everyone (300 a minute); CORS: `https://opendata.unytics.io` only, a POST from
+  another origin is refused. Without the Turnstile secret key or the database, `/api/` answers 503.
+- **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, meant to be reused by BI Components:
+  `save_version(id?, content) -> (id, n)`, `list_versions(id)`, `get(id, n?)`, `promote(id, n) -> pull request`,
+  `mark(id, n, published|rejected, commit_sha?)`, `vote(id, fingerprint)`, `report(id, fingerprint, reason)`,
+  `counts()`. Model: an *Artifact* (id, owner?, title, published version, counters, moderation) has immutable
+  *Versions* (n, content or a reference, author?, date, status draft → proposed → published | rejected, pull request,
+  commit). Votes and reports belong to the artifact. One source of truth per state: drafts and proposals in the
+  database, published content in Git (the version keeps its commit). `CompositeStore` puts the records in a
+  `Records` backend (`FirestoreRecords`, `mcp/oda_mcp/firestore.py`, REST API of Firestore; `MemoryRecords` for the
+  tests and for a server without database) and proposes content through `GitHubPublisher` (GitHubWriter: a pull
+  request, never a merge). `save_artifact` is `save_version` then `promote`: the same pull request as before
+  (labels `artifact`, `needs-mirror`); if the database cannot be reached, the version is kept in memory and the pull
+  request is opened anyway. `mark` is implemented but not called yet: a workflow on the merge of an `artifact` pull
+  request would call it with the merge commit.
+
+### Data stored, privacy
+
+Firestore database `opendata` (project unytics, europe-west1):
+
+```
+artifacts/{id}                         id, title, versions, votes, reports, moderation, published_version
+artifacts/{id}/versions/{n}            status, content (drafts, proposals), pull request, commit, date
+artifacts/{id}/votes/{fingerprint}     date
+artifacts/{id}/reports/{fingerprint}   reason, date
+```
+
+- A reader is a **fingerprint**: an HMAC-SHA256 of their address, their user agent and the id of the artifact, keyed
+  with a secret of the server (derived from the Turnstile secret key). **No address, no user agent** is stored or
+  logged; the fingerprint of one artifact cannot be linked to that of another. The address is only sent to
+  Cloudflare with the challenge (siteverify), as Turnstile expects.
+- **No cookie.** The browser remembers its own votes in `localStorage` (`oda-votes`), only to show the pressed state
+  of the buttons; it is never sent.
+- One vote and one report per fingerprint: the document id is the fingerprint, created with the precondition that it
+  does not exist, in the same atomic commit as the counter. A rotation of the Turnstile secret key gives new
+  fingerprints (readers may then vote once more).
+
+### Moderation
+
+An artifact with **3 reports** or more is `hidden` in `/api/counts`: it leaves the gallery (its page stays, with a
+banner) until a maintainer decides, in the Firestore console (database `opendata`, document `artifacts/<id>`):
+
+- keep it: set the field `moderation` to `"kept"` (string): shown again, whatever the reports;
+- take it down for good: `moderation: "hidden"`, then remove the dashboard from the gallery with a pull request;
+- start again from zero: delete the documents of `artifacts/<id>/reports` and set `reports` to 0.
+
+Counts are kept up to 60 s by Cloudflare and 30 s by each instance of the server.
 
 ## Maintainers
 

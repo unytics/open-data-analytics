@@ -40,4 +40,8 @@ Rules:
 - Check before a pull request: `python scripts/validate.py && python -m pytest -q && python -m pytest -q mcp/tests
   && node --test tests/worker.test.mjs && python scripts/build_site.py && node scripts/render.mjs
   && node --test tests/render.test.mjs && npx pagefind --site _site && node scripts/check_site.mjs`.
+- Community (votes, sorting, reports): `mcp/oda_mcp/api.py` (/api/, Turnstile checked on every POST, fingerprints
+  only: never an address or a user agent stored or logged, no cookie), `mcp/oda_mcp/store.py` (ArtifactStore, neutral
+  names), `firestore.py`. The site writes its controls only with ODA_TURNSTILE_SITE_KEY and shows them only once
+  /api/counts answers. Check: `node scripts/check_community.mjs` on a site built with a test key (ci.yml).
 - `main` is protected: work on a branch, open a pull request; the required check is the `ci` job.
