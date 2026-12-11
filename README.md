@@ -218,8 +218,10 @@ comment and its thumbnail, which it looks at, the new sources and the size of th
 (only `artifacts/<id>/`, new `sources/<id>.yaml` and its own mirrors in `data/`; no script beyond layout, no external
 resource, no personal data, an open licence correctly attributed) and relevance (a finding in the h1, something the
 gallery does not have yet, 2 or 3 figures recomputed with DuckDB by `scripts/query.py`, language and title). A new
-source that needs a mirror gets one on the branch of the pull request when its original is 25 MB at most
-(`MAX_SOURCE_MB`) and its licence allows it; above, the pull request is declined with the size and the limit. Then one
+source that needs a mirror gets one on the branch of the pull request when its licence allows it, aggregated to what
+the page uses so that it fits the limit of every mirror (`MAX_MIRROR_BYTES` of `scripts/validate.py`); when even a
+sensible aggregate does not fit, the pull request is declined with the sizes and the limit. A dashboard without
+`thumbnail.png` gets the capture of its `ci` run committed before the merge. Then one
 comment (verdict, checks, reasons) and: merge (squash) when everything is green, then a check that the page is live;
 changes needed (left open, with the list); or declined (closed). The run ends with a summary in French for the owner:
 the verdict of each pull request and what is left for them to do.

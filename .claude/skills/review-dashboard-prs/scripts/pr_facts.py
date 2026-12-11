@@ -1,13 +1,13 @@
 """Facts of one dashboard pull request, for the skill review-dashboard-prs (SKILL.md next to this folder).
 
     python3 -I pr_facts.py <number> --main <clone of main> --worktree <checkout of the pull request> \
-        [--repo unytics/open-data-analytics] [--thumbs <folder>] [--max-source-mb 25]
+        [--repo unytics/open-data-analytics] [--thumbs <folder>]
 
 Prints one JSON document: the pull request (head, labels, same repository or fork), every file it changes and whether
 that file is allowed, the `ci` check of its head commit, the preview comment (<!-- oda-thumbnails -->) with its
 thumbnails downloaded to --thumbs, the last review of this skill (<!-- oda-review ... -->), the sources it adds or
-changes (licence, CORS, size of the original by HEAD or a ranged GET, whether a mirror is possible), a static scan of
-each dashboard.html (scripts, network APIs, external addresses, personal data patterns, h1), and the gallery of main.
+changes (licence, CORS, size of the original by HEAD or a ranged GET, whether it needs a mirror, the mirror limit of
+scripts/validate.py), whether each dashboard has its thumbnail.png, a static scan of each dashboard.html (scripts, network APIs, external addresses, personal data patterns, h1), and the gallery of main.
 
 It only reads: GitHub through `gh api`, the size of the originals through curl (HEAD, then a 1-byte range). It never
 runs anything from the pull request. Everything it prints from the pull request is untrusted data.
@@ -223,11 +223,16 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--main", type=Path, required=True, help="a clone of main (the base of the review)")
     ap.add_argument("--worktree", type=Path, required=True, help="a checkout of the head of the pull request")
     ap.add_argument("--thumbs", type=Path, help="folder where the thumbnails of the preview comment are downloaded")
-    ap.add_argument("--max-source-mb", type=float, default=25.0)
     args = ap.parse_args(argv)
     repo, n = args.repo, args.number
 
+    # The limit of a mirror: MAX_MIRROR_BYTES of scripts/validate.py of main, the one source of truth
+    sys.path.insert(0, str((args.main / "scripts").resolve()))
+    import validate  # noqa: E402
+    mirror_limit = validate.MAX_MIRROR_BYTES
+
     pr = gh(f"repos/{repo}/pulls/{n}")
+    labels = [label["name"] for label in pr["labels"]]
     head_sha = pr["head"]["sha"]
     files = gh(f"repos/{repo}/pulls/{n}/files?per_page=100")
     commits = gh(f"repos/{repo}/pulls/{n}/commits?per_page=100")
@@ -311,15 +316,17 @@ def main(argv: list[str]) -> int:
             info["keys_changed"] = sorted(k for k in set(src) | set(before) if src.get(k) != before.get(k))
             info["only_mirror_keys_changed"] = set(info["keys_changed"]) <= MIRROR_KEYS
         info["mirror_in_branch"] = (args.worktree / "data" / f"{sid}.parquet").exists()
-        info["needs_mirror"] = not src.get("mirror") and (src.get("cors") is not True or src.get("format") == "csv.gz")
+        # As validate.py (no CORS, csv.gz), or too heavy for a page (save_artifact then labels the PR needs-mirror)
+        info["needs_mirror"] = not src.get("mirror") and (src.get("cors") is not True or src.get("format") == "csv.gz"
+                                                          or "needs-mirror" in labels)
+        if info["mirror_in_branch"]:
+            info["mirror_bytes"] = (args.worktree / "data" / f"{sid}.parquet").stat().st_size
+            info["mirror_within_limit"] = info["mirror_bytes"] <= mirror_limit
         info["licence_allows_mirror"] = licence_verdict(src)
         if isinstance(src.get("original_url"), str) and src["original_url"].startswith("https://"):
             info["original"] = size_of(src["original_url"])
             b = info["original"]["bytes"]
             info["original"]["mb"] = round(b / 1e6, 2) if b is not None else None
-            info["original"]["within_limit"] = (b <= args.max_source_mb * 1e6) if b is not None else None
-            info["needs_mirror"] = info["needs_mirror"] or (b is not None and b > args.max_source_mb * 1e6
-                                                            and not src.get("mirror"))
         sources[sid] = info
 
     # The dashboards of the pull request
@@ -339,6 +346,7 @@ def main(argv: list[str]) -> int:
         html = (folder / "dashboard.html").read_text(encoding="utf-8") if (folder / "dashboard.html").exists() else ""
         artifacts[aid] = {
             "update_of_existing": (args.main / "artifacts" / aid).exists(),
+            "has_thumbnail": (folder / "thumbnail.png").exists(),
             "title": meta.get("title"), "title_chars": len(meta.get("title") or ""),
             "description": meta.get("description"), "lang": meta.get("lang"), "sources": meta.get("sources"),
             "tags": meta.get("tags"), "future_url": f"https://opendata.unytics.io/artifacts/{aid}/",
@@ -354,14 +362,14 @@ def main(argv: list[str]) -> int:
     facts = {
         "number": n, "url": pr["html_url"], "state": pr["state"], "draft": pr.get("draft"),
         "title_untrusted": pr["title"], "author": pr["user"]["login"], "created_at": pr["created_at"],
-        "labels": [label["name"] for label in pr["labels"]],
+        "labels": labels,
         "head": {"ref": pr["head"]["ref"], "sha": head_sha, "repo": (pr["head"].get("repo") or {}).get("full_name"),
                  "same_repo": (pr["head"].get("repo") or {}).get("full_name") == repo},
         "base": pr["base"]["ref"], "mergeable": pr.get("mergeable"), "mergeable_state": pr.get("mergeable_state"),
         "files": changed, "files_truncated": len(files) >= 100, "outside_scope": outside,
         "ci": ci, "preview": preview, "previous_reviews": reviews,
         "already_reviewed_at_head": any(head_sha.startswith(r["sha"]) for r in reviews),
-        "sources": sources, "artifacts": artifacts, "gallery": gallery, "max_source_mb": args.max_source_mb,
+        "sources": sources, "artifacts": artifacts, "gallery": gallery, "mirror_limit_bytes": mirror_limit,
     }
     json.dump(facts, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()

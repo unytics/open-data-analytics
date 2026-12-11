@@ -47,8 +47,9 @@ Rules:
 - `main` is protected: work on a branch, open a pull request; the required check is the `ci` job.
 - Dashboard pull requests (label `artifact`, opened by `save_artifact`) are reviewed and merged automatically, by a
   daily scheduled run of the skill `.claude/skills/review-dashboard-prs/SKILL.md`: facts (`ci`, preview thumbnail,
-  sources and their size), security and relevance review, figures recomputed, a mirror added when the original is
-  25 MB at most, then one comment and merge (squash), changes needed or declined. It merges only pull requests that
+  sources and their size), security and relevance review, figures recomputed, a mirror added (aggregated to fit
+  `MAX_MIRROR_BYTES` of `validate.py`, the one limit) and the CI thumbnail committed, then one comment and merge
+  (squash), changes needed or declined. It merges only pull requests that
   change `artifacts/<id>/`, new `sources/<id>.yaml` and its own mirrors in `data/`; never weaken it to let a page pass.
   Its helpers (`scripts/pr_facts.py`, `query.py`, `wait.py` in that folder) are tested by `tests/test_review_skill.py`.
 - `ci.yml` checks a pull request that changes only `artifacts/<id>/`, `sources/<id>.yaml` or `data/<id>.parquet` on
