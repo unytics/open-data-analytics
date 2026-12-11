@@ -2,8 +2,8 @@
 
 The complete prompt of a task that runs once a day, in a fresh conversation, with the connector "Open Data Analytics"
 (https://opendata.unytics.io/mcp) and web search. Paste everything under the line as the prompt of the task. It
-proposes at most one dashboard a day, as a pull request that a maintainer reviews: nothing is published, nothing is
-merged without a person.
+proposes at most one dashboard a day, as a pull request that the daily review (the skill review-dashboard-prs of the
+repository) checks, then merges, sends back or declines: nothing is published before that review.
 
 ---
 
@@ -68,7 +68,7 @@ Call save_artifact with the title, a description of two or three sentences, the 
 reads, a few tags, and, for a source that is not in the catalog yet, its whole description in new_sources (id,
 title, description, publisher, homepage, original_url, format, cors, size, licence, licence_url, attribution,
 update_frequency, tags, columns, notes). If it refuses the page, fix what it says and call it again (three tries at
-most). It opens a pull request; a maintainer reviews it and merges it, or not.
+most). It opens a pull request; the daily review of the gallery checks it and merges it, or not.
 
 Do not publish when the bar is not met: data you could not check, an unclear licence, personal data, a dashboard
 that repeats one of the gallery, or figures that look wrong. Then publish nothing today and say why.
