@@ -419,7 +419,9 @@ def test_an_artifact_without_thumbnail(tmp_path):
     src = tmp_path / "artifacts"
     shutil.copytree(build_site.ARTIFACTS_DIR, src)
     aid, other = sorted(ARTIFACTS)[:2]
-    (src / aid / "thumbnail.png").unlink()
+    # Whatever the thumbnails committed (a pull request of a dashboard has none for its own): aid has none, other has one
+    (src / aid / "thumbnail.png").unlink(missing_ok=True)
+    (src / other / "thumbnail.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     site = tmp_path / "site"
     build_site.build(site, src)
     thumb = f"{build_site.SITE_URL}/artifacts/{aid}/thumbnail.png"
@@ -451,7 +453,9 @@ def test_llms_txt(tmp_path):
     assert f"({build_site.SITE_URL}/vision/)" in text and f"({build_site.SITE_URL}/how-it-works/)" in text
     for aid, meta in ARTIFACTS.items():
         line, = [l for l in lines if l.startswith(f"- [{meta['title']}]({build_site.SITE_URL}/artifacts/{aid}/): ")]
-        assert len(line) < 400
+        # One line, the first sentence of the description only (its length is bounded by validate.py: title and
+        # description), whatever the number and the length of the dashboards
+        assert f"): {build_site.first_sentence(meta['description'])} (" in line
     for sid, s in SOURCES.items():
         assert (f"- [{s['title']}]({build_site.SITE_URL}/sources/{sid}/): {s['publisher']}. "
                 f"Licence: {s['licence']} ({s['licence_url']})") in lines

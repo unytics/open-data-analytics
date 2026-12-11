@@ -1,6 +1,11 @@
 """Validate the catalog of sources and every artifact of the gallery.
 
-    python scripts/validate.py            # everything; exit code 1 on any error
+    python scripts/validate.py                   # everything; exit code 1 on any error
+    python scripts/validate.py --pending-mirror  # a pull request labelled needs-mirror (ci.yml): "needs mirror" is
+                                                 # reported as waiting for a maintainer, not as an error
+
+The main branch, the deployment and any pull request without the label run it without --pending-mirror: a source
+that browsers cannot read and that has no mirror stays an error there.
 
 Checks:
 - sources/<id>.yaml: required fields and types, https URLs, mirror at data/<id>.parquet, small, with mirror_sql;
@@ -19,6 +24,7 @@ scripts are free. Its queries go through the Host, which accepts only safe SQL o
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import sys
 from html.parser import HTMLParser
@@ -314,15 +320,38 @@ def validate_all() -> list[str]:
     return errors
 
 
-def main() -> int:
+PENDING_MIRROR = re.compile(r"^sources/([^/]+)\.yaml: needs mirror: ")
+
+
+def main(argv: list[str]) -> int:
     errors = validate_all()
+    # A source added by save_artifact that only a maintainer can mirror (data/<id>.parquet): with --pending-mirror,
+    # these errors, and these only, wait for the maintainer instead of failing (lines PENDING, sources in $GITHUB_OUTPUT)
+    pending = [e for e in errors if PENDING_MIRROR.match(e)] if "--pending-mirror" in argv else []
+    errors = [e for e in errors if e not in pending]
     for e in errors:
         print(f"ERROR {e}")
+    for e in pending:
+        print(f"PENDING {e}")
+    sources = sorted({PENDING_MIRROR.match(e)[1] for e in pending})
+    if sources:
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                f.write(f"pending_sources={','.join(sources)}\n")
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                f.write("### Waiting for the mirror by the maintainer (en attente du miroir par le mainteneur)\n\n"
+                        "This pull request is labelled `needs-mirror`: browsers cannot read these sources as they are."
+                        " A maintainer adds `data/<id>.parquet` with `mirror_sql` (`scripts/refresh_mirrors.py`)"
+                        " before the merge; nothing to do for the author. Until then the CI does not fail for this.\n\n"
+                        + "".join(f"- `{sid}`: {e.split(': needs mirror: ', 1)[1]}\n"
+                                  for sid in sources for e in pending if PENDING_MIRROR.match(e)[1] == sid) + "\n")
     n_sources = len(load_sources())
     n_artifacts = len(artifact_dirs())
-    print(f"{n_sources} sources, {n_artifacts} artifacts: {len(errors)} error(s)")
+    print(f"{n_sources} sources, {n_artifacts} artifacts: {len(errors)} error(s)"
+          + (f", {len(sources)} source(s) waiting for a mirror by the maintainer" if sources else ""))
     return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

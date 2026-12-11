@@ -8,8 +8,11 @@
 // script of Turnstile is served under its real address, so the Content-Security-Policy of the site is tested too.
 // Checks: the controls are hidden until /api/counts answers, then show the counts; a reported artifact leaves the
 // gallery and its page shows a banner; Popular sorts by votes; a vote sends the answer of the challenge and can be
-// taken back; a report sends a reason; Turnstile is not loaded before the first action; and when the API does not
-// answer, nothing is shown and nothing fails.
+// taken back; a report sends a reason; and when the API does not answer, nothing is shown and nothing fails.
+// The speed of a vote: Turnstile is not loaded at the display of a page, but as soon as the reader points at a vote
+// button, and its token is ready before the click; the button and its count change at the click, before the server
+// answers (the API and the challenge are given realistic delays); a failed vote comes back with a note; a token
+// serves once (a new one is prepared after use) and an expired one is not sent.
 
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
@@ -41,13 +44,16 @@ const problems = [];
 const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
 const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: '127.0.0.1,localhost' } } : {});
 
+// The challenge answers after window.__challengeMs (10 ms by default), with a new token each time
 const FAKE_TURNSTILE = `window.turnstile = { n: 0,
-  render(el, o) { window.__challenges = (window.__challenges || 0) + 1; setTimeout(() => o.callback('token-' + o.action + '-' + o.sitekey), 10); return 'w' + (++this.n); },
+  render(el, o) { const n = window.__challenges = (window.__challenges || 0) + 1; setTimeout(() => o.callback('token-' + o.action + '-' + o.sitekey + '-' + n), window.__challengeMs ?? 10); return 'w' + (++this.n); },
   remove() {} };`;
 
+// api.voteMs: delay of the answer to a vote; api.failVotes: votes answered 503
 async function open({ api = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const posts = [];
+  const control = { voteMs: 0, failVotes: false };
   const turnstileLoads = [];
   await ctx.route('https://plausible.io/**', (route) => route.fulfill({ status: 202, contentType: 'text/javascript', body: '' }));
   await ctx.route('https://challenges.cloudflare.com/**', (route) => { turnstileLoads.push(route.request().url()); route.fulfill({ contentType: 'text/javascript', body: FAKE_TURNSTILE }); });
@@ -58,7 +64,11 @@ async function open({ api = true } = {}) {
     if (path === '/api/counts') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ artifacts: COUNTS, threshold: 3 }) });
     const body = JSON.parse(request.postData() || '{}');
     posts.push({ path, body });
-    if (path.endsWith('/vote')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ voted: body.vote, votes: body.vote ? 8 : 7 }) });
+    if (path.endsWith('/vote')) {
+      if (control.voteMs) await new Promise((ok) => setTimeout(ok, control.voteMs));
+      if (control.failVotes) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"off"}' });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ voted: body.vote, votes: body.vote ? 8 : 7 }) });
+    }
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ reported: true, new: true, reports: 1 }) });
   });
   const page = await ctx.newPage();
@@ -71,12 +81,15 @@ async function open({ api = true } = {}) {
     if (m.type() !== 'error' || !/open-data-analytics|Content Security Policy|turnstile|\/api\//i.test(text + (m.location()?.url || ''))) return;
     // The 503 of /api/counts when the API is off is logged by the browser itself: expected there, nowhere else
     if (!api && /status of 503/.test(text)) return;
+    // and the 503 of the vote made to fail (the failure test)
+    if (control.failVotes && /status of 503/.test(text)) return;
     problems.push(`console error on ${page.url()}: ${text.slice(0, 300)}`);
   });
-  return { page, posts, turnstileLoads };
+  return { page, posts, turnstileLoads, control };
 }
 
-// The order of the gallery as built (most recent first); the counts make the last one the most popular and hide one
+// The order of the gallery as built (most recent first); the counts make the last one the most popular (7 votes, the
+// others 0 to 3 whatever the number of artifacts) and hide the first
 const built = await (async () => {
   const { page } = await open({ api: false });
   await page.goto(`${base}/`, { waitUntil: 'load' });
@@ -86,13 +99,14 @@ const built = await (async () => {
 })();
 if (built.length < 3) problems.push(`the gallery has ${built.length} cards: at least 3 are needed for this test`);
 const [hiddenId, , popularId] = [built[0], built[1], built[built.length - 1]];
-const COUNTS = Object.fromEntries(built.map((id, i) => [id, { votes: i, reports: 0, hidden: false }]));
+const COUNTS = Object.fromEntries(built.map((id, i) => [id, { votes: i % 4, reports: 0, hidden: false }]));
 COUNTS[hiddenId] = { votes: 1, reports: 3, hidden: true };
 COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
 
 // 1. The API answers
 {
-  const { page, posts, turnstileLoads } = await open();
+  const { page, posts, turnstileLoads, control } = await open();
+  await page.clock.install();
   await page.goto(`${base}/`, { waitUntil: 'load' });
   await page.waitForSelector('[data-oda-vote]:not([hidden])', { state: 'attached', timeout: 10000 }).catch(() => problems.push('no vote button shown on the gallery'));
   const state = await page.evaluate(() => ({
@@ -113,28 +127,79 @@ COUNTS[popularId] = { votes: 7, reports: 0, hidden: false };
   await page.click('[data-oda-sort="popular"]');
   const popular = await page.$$eval('[data-oda-cards] .card:not([hidden])', (els) => els.map((e) => e.dataset.id));
   if (popular[0] !== popularId) problems.push(`Popular: first card ${popular[0]}, not ${popularId}`);
+  // The whole order: by votes, then most recent first (the order of the build), the hidden one left out
+  const expected = built.filter((id) => id !== hiddenId).sort((a, b) => COUNTS[b].votes - COUNTS[a].votes);
+  if (popular.join() !== expected.join()) problems.push(`Popular: ${popular.join()}, not ${expected.join()}`);
   await page.click('[data-oda-sort="recent"]');
   const recent = await page.$$eval('[data-oda-cards] .card', (els) => els.map((e) => e.dataset.id));
   if (recent.join() !== built.join()) problems.push(`Recent does not give back the order of the build: ${recent.join()}`);
 
-  // A vote: the challenge, then the POST with its answer; the button is pressed and counts 8; a second click takes it back
+  // Pointing at a vote button loads Turnstile and prepares a token, before any click
   const button = `[data-oda-vote="${popularId}"]`;
+  const challenges = () => page.evaluate(() => window.__challenges || 0);
+  await page.hover(button);
+  await page.waitForFunction(() => window.__challenges === 1, null, { timeout: 10000 })
+    .catch(() => problems.push('pointing at a vote button does not prepare the challenge'));
+  if (turnstileLoads.length !== 1) problems.push(`Turnstile loaded ${turnstileLoads.length} times when pointing at a vote button`);
+  await page.waitForTimeout(100);  // the token of the challenge is ready
+
+  // A vote: the button is pressed and counts 8 at the click, while the server takes 800 ms to answer; then the POST
+  // carries the token prepared, and a new challenge is prepared for the next vote
+  control.voteMs = 800;
+  const clicked = Date.now();
   await page.click(button);
-  await page.waitForFunction((b) => document.querySelector(b).getAttribute('aria-pressed') === 'true', button, { timeout: 10000 })
-    .catch(() => problems.push('the vote button is not pressed after a vote'));
-  const after = await page.$eval(button, (b) => b.textContent.trim());
-  if (after !== '8') problems.push(`after a vote the button says "${after}", not 8`);
-  const sent = posts.find((p) => p.path === `/api/artifacts/${popularId}/vote`);
-  if (!sent || sent.body.vote !== true || !String(sent.body.token).startsWith('token-vote-')) problems.push(`the vote sent ${JSON.stringify(sent)}`);
-  if (turnstileLoads.length !== 1) problems.push(`Turnstile loaded ${turnstileLoads.length} times at the first vote`);
+  const atClick = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
+  const shownMs = Date.now() - clicked;
+  if (atClick.pressed !== 'true' || atClick.text !== '8') problems.push(`at the click the button is ${JSON.stringify(atClick)}, not pressed with 8`);
+  if (shownMs > 400) problems.push(`the vote is shown ${shownMs} ms after the click`);
+  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 })
+    .catch(() => problems.push('the vote is never confirmed'));
+  const confirmedMs = Date.now() - clicked;
+  const after = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
+  if (after.pressed !== 'true' || after.text !== '8') problems.push(`after the answer the button is ${JSON.stringify(after)}`);
+  const sent = posts.filter((p) => p.path === `/api/artifacts/${popularId}/vote`);
+  if (sent.length !== 1 || sent[0].body.vote !== true || sent[0].body.token !== 'token-vote-1x00000000000000000000AA-1') problems.push(`the vote sent ${JSON.stringify(sent)}`);
+  if (posts.some((p) => p.path === '/api/counts')) problems.push('the counts were asked again after a vote');
+  await page.waitForFunction(() => window.__challenges === 2, null, { timeout: 10000 })
+    .catch(() => problems.push('no new token is prepared after a vote'));
+  if (turnstileLoads.length !== 1) problems.push(`Turnstile loaded ${turnstileLoads.length} times`);
+  console.log(`vote: shown ${shownMs} ms after the click, confirmed after ${confirmedMs} ms (API: 800 ms)`);
   const stored = await page.evaluate(() => localStorage.getItem('oda-votes'));
   if (!stored?.includes(popularId)) problems.push('the vote is not remembered by this browser');
   const cookies = await page.context().cookies();
   if (cookies.length) problems.push(`cookies were set: ${cookies.map((c) => c.name).join(', ')}`);
+
+  // Taken back with the second token: each token serves once
+  control.voteMs = 0;
   await page.click(button);
-  await page.waitForFunction((b) => document.querySelector(b).getAttribute('aria-pressed') === 'false', button, { timeout: 10000 })
-    .catch(() => problems.push('a second click does not take the vote back'));
-  if (posts.filter((p) => p.path.endsWith('/vote')).at(-1)?.body.vote !== false) problems.push('taking the vote back did not send vote: false');
+  if (await page.$eval(button, (b) => b.getAttribute('aria-pressed')) !== 'false') problems.push('a second click does not take the vote back at once');
+  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 }).catch(() => {});
+  const back = posts.filter((p) => p.path.endsWith('/vote')).at(-1)?.body;
+  if (back?.vote !== false) problems.push('taking the vote back did not send vote: false');
+  if (back?.token !== 'token-vote-1x00000000000000000000AA-2') problems.push(`taking the vote back sent the token ${back?.token}`);
+
+  // A token older than its validity is not sent: a new challenge answers
+  await page.waitForFunction(() => window.__challenges === 3, null, { timeout: 10000 }).catch(() => problems.push('no token prepared after the second vote'));
+  await page.waitForTimeout(100);
+  await page.clock.fastForward('04:40');
+  await page.click(button);
+  await page.waitForFunction((b) => !document.querySelector(b).dataset.odaPending, button, { timeout: 10000 }).catch(() => {});
+  const fresh = posts.filter((p) => p.path.endsWith('/vote')).at(-1)?.body;
+  if (fresh?.token !== 'token-vote-1x00000000000000000000AA-4') problems.push(`after 4 min 40 s the vote sent the token ${fresh?.token}, not a new one`);
+
+  // A failed vote: shown at the click, then back as before, with a discreet note
+  const before = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
+  control.failVotes = true;
+  control.voteMs = 300;
+  await page.click(button);
+  const optimistic = await page.$eval(button, (b) => b.getAttribute('aria-pressed'));
+  if (optimistic === before.pressed) problems.push('a vote that will fail is not shown at the click');
+  await page.waitForSelector(`[data-oda-vote-note="${popularId}"]`, { timeout: 10000 }).catch(() => problems.push('no note after a failed vote'));
+  const reverted = await page.$eval(button, (b) => ({ pressed: b.getAttribute('aria-pressed'), text: b.textContent.trim() }));
+  if (JSON.stringify(reverted) !== JSON.stringify(before)) problems.push(`after a failed vote the button is ${JSON.stringify(reverted)}, not ${JSON.stringify(before)}`);
+  control.failVotes = false;
+  control.voteMs = 0;
+  if (await challenges() < 4) problems.push('fewer challenges than votes');
 
   // The page of the reported artifact: reachable, with its banner; a report sends its reason and the challenge
   await page.goto(`${base}/artifacts/${hiddenId}/`, { waitUntil: 'load' });
