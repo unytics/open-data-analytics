@@ -435,8 +435,9 @@ still a pull request reviewed by a person.
   a checkbox only when Cloudflare asks for one) is loaded at the first vote or report, never before. The CSP allows
   `https://challenges.cloudflare.com` (script and frame); `/api/` is the site itself.
 - **API** (`mcp/oda_mcp/api.py`, on the Cloud Run service of the MCP server, behind the same Worker):
-  `GET /api/counts` (votes, reports and `hidden` of every published artifact; `Cache-Control: public, max-age=60,
-  s-maxage=60`, kept 60 s by Cloudflare), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
+  `GET /api/counts` (votes, reports and `hidden` of every published artifact; kept 60 s at the
+  edge by the Worker, sent to browsers with `Cache-Control: no-cache`: the Browser Cache TTL of the zone, 2 h,
+  would raise a `max-age=60` to 2 h), `POST /api/artifacts/{id}/vote` (`{token, vote: true|false}`; `false`
   takes the vote back), `POST /api/artifacts/{id}/report` (`{token, reason}`, reasons `wrong-data`, `licence`,
   `personal-data`, `offensive`, `spam`, `other`). Every POST needs the answer of the challenge (`token`), checked
   with Cloudflare (siteverify, hostname and action) before anything is written; POSTs are never cached. Limits per
