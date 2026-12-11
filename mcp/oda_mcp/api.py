@@ -3,7 +3,9 @@ https://opendata.unytics.io/api/ here):
 
     GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, threshold}: the published
                                           artifacts only; Cache-Control 60 s (Cloudflare keeps it at the edge)
-    POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back
+    POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back. The
+                                          answer carries the new count (the page asks nothing else) and a header
+                                          Server-Timing (verify: siteverify, store: Firestore, total), also logged
     POST /api/artifacts/{id}/report       {token, reason} -> {reported, reports}; reason from REPORT_REASONS
 
 Every POST needs the answer of the Turnstile challenge of the page (`token`), checked here with Cloudflare
@@ -12,18 +14,21 @@ their user agent and the id of the artifact, keyed with a secret of the server (
 Neither the address nor the user agent is stored or logged; there is no cookie. One vote and one report per
 fingerprint (ArtifactStore). Limits per address (in memory, per instance) on top. CORS: the gallery only; a POST
 from another origin is refused.
+
+Latency: siteverify and Firestore are called on HTTPS connections kept open between requests (keepalive.py), and the
+access token of Firestore is kept until it expires (firestore.MetadataToken): a vote costs one call to siteverify and
+one commit to Firestore (same region as Cloud Run, europe-west1), nothing else.
 """
 
 from __future__ import annotations
 
 import hashlib
+import http.client
 import hmac
 import json
 import logging
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from typing import Any, Callable, Iterable
 
 from starlette.concurrency import run_in_threadpool
@@ -32,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from .config import Settings
+from .keepalive import Pool
 from .limits import ALL, Limiter, RateLimited, client_address
 from .repo import ID_RE
 from .store import REPORT_REASONS, ArtifactStore, StoreUnavailable
@@ -46,14 +52,16 @@ NO_STORE = {"Cache-Control": "no-store"}
 Verifier = Callable[[str, str, str], dict]
 
 
+_POOL = Pool()
+
+
 def siteverify(secret: str, token: str, remote: str) -> dict:
+    """The answer of Cloudflare for a token, on a connection kept open between votes (keepalive.py)."""
     data = urllib.parse.urlencode({"secret": secret, "response": token, "remoteip": remote}).encode()
-    request = urllib.request.Request(SITEVERIFY, data=data, method="POST",
-                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return json.load(response)
-    except (urllib.error.URLError, OSError, ValueError) as error:
+        answer = _POOL.request("POST", SITEVERIFY, data, {"Content-Type": "application/x-www-form-urlencoded"})
+        return json.loads(answer.body)
+    except (OSError, http.client.HTTPException, ValueError) as error:
         log.warning("siteverify failed: %s", type(error).__name__)
         return {"success": False, "error-codes": ["unreachable"]}
 
@@ -106,8 +114,9 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
             cache["at"] = time.monotonic()
         return answer(request, cache["body"], headers={"Cache-Control": f"public, max-age={COUNTS_TTL_S}, s-maxage={COUNTS_TTL_S}"})
 
-    async def checked(request: Request, action: str) -> tuple[str, dict] | JSONResponse:
-        """The id and the body of a POST, once every guard passed; or the refusal."""
+    async def checked(request: Request, action: str, timing: dict[str, float]) -> tuple[str, dict] | JSONResponse:
+        """The id and the body of a POST, once every guard passed; or the refusal. `timing` gets the duration of
+        siteverify (verify, in ms)."""
         if not ready:
             return off(request)
         sent_from = request.headers.get("origin")
@@ -133,43 +142,59 @@ def routes(settings: Settings, store: ArtifactStore | None, published: Callable[
         token = body.get("token")
         if not isinstance(token, str) or not token or len(token) > 2048:
             return answer(request, {"error": "The challenge of the page (Turnstile) is missing."}, 403)
+        started = time.perf_counter()
         result = await run_in_threadpool(verifier, settings.turnstile_secret, token, address)  # type: ignore[arg-type]
+        timing["verify"] = (time.perf_counter() - started) * 1000
         if (not result.get("success") or (result.get("hostname") and result.get("hostname") != hostname)
                 or (result.get("action") and result.get("action") != action)):
             return answer(request, {"error": "The challenge of the page (Turnstile) failed: reload the page and try again."}, 403)
         return fingerprint(key, address, request.headers.get("user-agent", ""), aid), body
 
+    def timed(request: Request, what: str, timing: dict[str, float], started: float, body: dict) -> JSONResponse:
+        """The answer of a POST that was written, with where its time went: Server-Timing (verify: siteverify,
+        store: the database, total) and one line of log (durations only: no address, no fingerprint)."""
+        timing["total"] = (time.perf_counter() - started) * 1000
+        log.info("%s %s: %s", what, request.path_params["artifact_id"], ", ".join(f"{k} {v:.0f} ms" for k, v in timing.items()))
+        return answer(request, body, headers={**NO_STORE, "Server-Timing": ", ".join(f"{k};dur={v:.1f}" for k, v in timing.items())})
+
     async def vote(request: Request) -> Response:
-        guard = await checked(request, "vote")
+        started, timing = time.perf_counter(), {}
+        guard = await checked(request, "vote", timing)
         if isinstance(guard, Response):
             return guard
         fp, body = guard
         on = body.get("vote", True)
         if not isinstance(on, bool):
             return answer(request, {"error": "vote is true or false."}, 400)
+        written = time.perf_counter()
         try:
             voted, votes = await run_in_threadpool(store.vote, request.path_params["artifact_id"], fp, on)  # type: ignore[union-attr]
         except StoreUnavailable as error:
             log.warning("vote: %s", error)
             return off(request)
+        timing["store"] = (time.perf_counter() - written) * 1000
         cache["body"] = None
-        return answer(request, {"voted": voted, "votes": votes})
+        # The new count is in the answer: the page shows it without asking /api/counts again
+        return timed(request, "vote", timing, started, {"voted": voted, "votes": votes})
 
     async def report(request: Request) -> Response:
-        guard = await checked(request, "report")
+        started, timing = time.perf_counter(), {}
+        guard = await checked(request, "report", timing)
         if isinstance(guard, Response):
             return guard
         fp, body = guard
         reason = body.get("reason")
         if reason not in REPORT_REASONS:
             return answer(request, {"error": f"reason is one of {', '.join(REPORT_REASONS)}."}, 400)
+        written = time.perf_counter()
         try:
             new, reports = await run_in_threadpool(store.report, request.path_params["artifact_id"], fp, reason)  # type: ignore[union-attr]
         except StoreUnavailable as error:
             log.warning("report: %s", error)
             return off(request)
+        timing["store"] = (time.perf_counter() - written) * 1000
         cache["body"] = None
-        return answer(request, {"reported": True, "new": new, "reports": reports})
+        return timed(request, "report", timing, started, {"reported": True, "new": new, "reports": reports})
 
     async def preflight(request: Request) -> Response:
         headers = cors(request, {"Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type",

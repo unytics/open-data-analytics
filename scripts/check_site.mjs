@@ -1,7 +1,10 @@
 // Smoke test of the built site (_site/, after pagefind): the gallery, its filters, the search, the source pages, the
 // navigation without reload of the Host, the width on a phone, and the light/dark switch.
 //
-//   node scripts/check_site.mjs [--site _site] [--screenshots dir]
+//   node scripts/check_site.mjs [--site _site] [--screenshots dir] [--exclude <id>,<id>]
+//
+// --exclude (ci.yml, pull request labelled needs-mirror): artifacts whose data browsers cannot read until a maintainer
+// adds their mirror are not opened (their cards and pages are checked all the same; render.mjs reported them).
 //
 // Fails on a console error (CSP included) or a problem reported by the Host, a card whose thumbnail does not load, a
 // search with no result, a source page that does not list its dashboards, an artifact page without its link to the
@@ -23,6 +26,7 @@ const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const SITE = resolve(ROOT, opt('--site', '_site'));
 const SHOTS = opt('--screenshots', null);
+const EXCLUDE = opt('--exclude', '') ? opt('--exclude').split(',') : [];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json',
   '.png': 'image/png', '.wasm': 'application/wasm', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml' };
 
@@ -127,8 +131,9 @@ if ((await visible()) !== cards.length) problems.push(`back to all filters: ${aw
 // Navigation without reload: two artifacts of the same language, one after the other, and back to the gallery. The
 // page is never reloaded, DuckDB-WASM is downloaded once, and the second artifact is shown in the same frame.
 const byLang = {};
-for (const c of cards) (byLang[c.lang] ||= []).push(c);
-const pair = [byLang.en, ...Object.values(byLang)].find((list) => list?.length >= 2) || cards.slice(0, 2);
+const openable = cards.filter((c) => !EXCLUDE.some((id) => c.href === `/artifacts/${id}/`));
+for (const c of openable) (byLang[c.lang] ||= []).push(c);
+const pair = [byLang.en, ...Object.values(byLang)].find((list) => list?.length >= 2) || openable.slice(0, 2);
 const nav = await open();
 const wasm = [];
 nav.on('request', (r) => { if (r.method() !== 'HEAD' && /@duckdb\/duckdb-wasm@[^/]+\/dist\/[^/]+\.wasm$/.test(r.url())) wasm.push(r.url()); });
@@ -231,8 +236,8 @@ if (sourceDirs.length) {
   await themed.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'load' });
   problems.push(...themeProblems(await themed.evaluate(THEME_CHECK, '.card'), 'dark', 'a source page after the switch'));
 }
-if (artifactIds.length) {
-  const id = artifactIds[0];
+if (artifactIds.some((id) => !EXCLUDE.includes(id))) {
+  const id = artifactIds.find((id) => !EXCLUDE.includes(id));
   await themed.goto(`${base}/artifacts/${id}/`, { waitUntil: 'load' });
   await frameReady(themed);
   await themed.waitForTimeout(500);
