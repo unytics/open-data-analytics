@@ -2,7 +2,8 @@
 # artifact renders in Chromium without error, in the sandboxed frame of the Host of the site (light by default, dark
 # after the switch), render.mjs still fails on a refused query, an unknown table or a script error (fixtures), the
 # sandbox holds (no network, no access to the page), the site builds with its search index, and the MCP server (mcp/) passes its tests, end to end included,
-# with its Docker image and the routing of its Cloudflare Worker. The job is named "ci": it is the required status
+# with its Docker image and the routing of its Cloudflare Worker, and the votes, sorting and reports of the gallery work
+# in a browser (check_community.mjs). The job is named "ci": it is the required status
 # check of the main branch. Nothing here deploys: see deploy.yml and deploy-mcp.yml
 # (the Worker is deployed by Terraform, in unytics/terraform).
 name: ci
@@ -68,6 +69,10 @@ jobs:
         run: npx pagefind --site _site
       - name: Check the gallery, the search and the source pages
         run: node scripts/check_site.mjs --screenshots site-screenshots
+      - name: Votes, sorting and reports of the gallery (site built with a test Turnstile key, API simulated)
+        run: |
+          ODA_TURNSTILE_SITE_KEY=1x00000000000000000000AA python scripts/build_site.py --out _site_community
+          node scripts/check_community.mjs --site _site_community
       - name: Upload the screenshots of the site
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

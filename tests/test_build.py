@@ -51,8 +51,37 @@ def test_one_policy_for_the_host_and_its_frames():
     assert "https://earthquake.usgs.gov" in connect  # every original of the catalog: the Host may show any artifact
     assert "unsafe-eval" not in CSP.replace("wasm-unsafe-eval", "")
     # 'unsafe-inline' for the frames of embedDashboard (srcdoc inherits the policy; the scripts of an artifact are inline)
-    assert directive("script-src") == ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net", "https://plausible.io", "'wasm-unsafe-eval'"]
+    # challenges.cloudflare.com: the Turnstile challenge of a vote or a report (script and frame); /api/ is 'self'
+    assert directive("script-src") == ["'self'", "'unsafe-inline'", "https://cdn.jsdelivr.net", "https://plausible.io",
+                                       "https://challenges.cloudflare.com", "'wasm-unsafe-eval'"]
+    assert directive("frame-src") == ["https://challenges.cloudflare.com"]
     assert "base-uri 'none'" in CSP and "form-action 'none'" in CSP
+
+
+def test_community_controls_only_with_the_site_key(monkeypatch):
+    meta = ARTIFACTS["co2-emissions-world"]
+    monkeypatch.delenv("ODA_TURNSTILE_SITE_KEY", raising=False)
+    home = build_site.home_page(ARTIFACTS, SOURCES, CSP)
+    page = build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
+    for out in (home, page, build_site.vision(CSP)):
+        for absent in ("oda-turnstile", "data-oda-vote", "data-oda-sort", "data-oda-report", "community"):
+            assert absent not in out, absent
+    monkeypatch.setenv("ODA_TURNSTILE_SITE_KEY", "0x4AAA-test")
+    home = build_site.home_page(ARTIFACTS, SOURCES, CSP)
+    page = build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
+    assert '<meta name="oda-turnstile" content="0x4AAA-test">' in home
+    assert home.count("data-oda-vote=") == len(ARTIFACTS) and 'data-oda-sort="popular"' in home
+    assert re.search(r'<button type="button" class="vote" data-oda-vote="co2-emissions-world"[^>]* hidden', page)
+    assert 'data-oda-report="co2-emissions-world" hidden' in page and "data-oda-hidden-banner hidden" in page
+    assert "reviewed by a person" in build_site.vision(CSP) and "data-oda-community-note hidden" in home
+    # Every card says when it was created, for the Recent order of host.js
+    assert all(f'data-id="{aid}" data-created="{m.get("created")}"' in home for aid, m in ARTIFACTS.items())
+
+
+def test_the_reasons_of_a_report_are_those_of_the_server():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
+    from oda_mcp.store import REPORT_REASONS
+    assert tuple(build_site.REPORT_REASONS) == REPORT_REASONS
 
 
 def test_the_download_page_is_a_page_of_its_own():

@@ -9,6 +9,12 @@
 # GCP_WORKLOAD_IDENTITY_PROVIDER.
 # This workflow only builds the image, pushes it and deploys a new revision of the service.
 #
+# Community features of the gallery (votes, reports: mcp/oda_mcp/api.py): Terraform also creates the Firestore
+# database `opendata`, the Turnstile widget and the secret opendata-mcp-turnstile-secret, then writes the secret
+# TURNSTILE_SITE_KEY of this repository once they are all ready. Only then does this workflow give the server its
+# Turnstile secret key (TURNSTILE_SECRET) and its database (ODA_FIRESTORE_DATABASE): before, the server runs without
+# them and /api/ answers 503 (the gallery shows no button).
+#
 # Runs on main only (after a merge) and by hand; never on a pull request: the gallery does not depend on it.
 # No workflow pushes to main: the server opens pull requests, a person merges them.
 name: deploy-mcp
@@ -85,17 +91,26 @@ jobs:
           echo "IMAGE=$image" >> "$GITHUB_ENV"
 
       - name: Deploy on Cloud Run
+        env:
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
         run: |
+          envs="PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2"
+          secrets="GITHUB_TOKEN_ODA=opendata-mcp-github-token:latest"
+          if [ -n "$TURNSTILE_SITE_KEY" ]; then
+            envs="$envs,ODA_FIRESTORE_DATABASE=opendata,ODA_GCP_PROJECT=$PROJECT_ID"
+            secrets="$secrets,TURNSTILE_SECRET=opendata-mcp-turnstile-secret:latest"
+          else
+            echo "::notice::No TURNSTILE_SITE_KEY yet (Terraform): the votes and reports of the gallery stay off"
+          fi
           # Memory: DuckDB is capped at 1 GB (ODA_DUCKDB_MEMORY), the download cache lives in /tmp, which Cloud Run
           # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. Two instances at most, none when idle.
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
             --service-account "$RUNTIME_ACCOUNT@$PROJECT_ID.iam.gserviceaccount.com" --port 8080 \
             --min-instances 0 --max-instances 2 --concurrency 20 \
             --cpu 2 --memory 4Gi --timeout 300 \
-            --set-env-vars "PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2" \
-            --update-secrets GITHUB_TOKEN_ODA=opendata-mcp-github-token:latest --quiet
-          # The secret opendata-mcp-github-token (Secret Manager, managed by Terraform) is the GitHub token of
-          # save_artifact; only the runtime account opendata-mcp reads it. Public access (allUsers invoker) is managed
+            --set-env-vars "$envs" --update-secrets "$secrets" --quiet
+          # The secrets opendata-mcp-github-token (the GitHub token of save_artifact) and opendata-mcp-turnstile-secret
+          # (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads them. Public access (allUsers invoker) is managed
           # by Terraform too.
 
       - name: Smoke test

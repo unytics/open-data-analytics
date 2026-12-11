@@ -8,7 +8,10 @@ Five tools:
   and the reference is too long (about 18,000 characters) for the instructions of the server;
 - run_queries (the dashboards of Claude artifacts, not the model): the queries of BI Components, `{id: QuerySpec}`
   -> structuredContent {answers}, as src/connectors/claude-mcp.js of BI Components expects;
-- save_artifact (model, only when the person asks): opens a pull request with the page of the gallery.
+- save_artifact (model, only when the person asks): opens a pull request with the page of the gallery: a new version
+  of the artifact (ArtifactStore.save_version), then proposed for review (promote: the pull request).
+
+The same service answers /api/ (api.py): the votes, reports and counts of the gallery.
 
     uvicorn oda_mcp.server:app --app-dir mcp --port 8080        # http://localhost:8080/mcp
 """
@@ -33,13 +36,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from . import gallery
+from . import api, gallery
 from .config import Settings, from_env
 from .engine import Engine, Refused
 from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
 from .limits import ALL, Limiter, RateLimited, client_address
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
+from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
 from .texts import (CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference,
                     search_sources_description)
 
@@ -66,8 +70,10 @@ def caller() -> str:
 
 
 def create_server(settings: Settings, *, repo: Repository | None = None, writer: GitHubWriter | None = None,
-                  fetcher: Fetcher | None = None) -> FastMCP:
+                  fetcher: Fetcher | None = None, store: ArtifactStore | None = None) -> FastMCP:
     repo = repo or Repository()
+    if store is None and writer is not None:
+        store = CompositeStore(MemoryRecords(), GitHubPublisher(writer, settings.base_branch))
     fetcher = fetcher or Fetcher(settings.cache_dir, max_bytes=settings.max_download_bytes, timeout=settings.download_timeout_s,
                                  ttl=settings.cache_ttl_s, max_cache_bytes=settings.max_cache_bytes)
     engine = Engine(settings, repo, fetcher)
@@ -171,11 +177,11 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
             limiter.hit("save_artifact", ALL, settings.save_per_day_all, 86_400)
         except RateLimited as error:
             return refused(str(error))
-        if writer is None:
+        if writer is None or store is None:
             return refused("save_artifact is not configured on this server (no GitHub token): the page cannot be published from here. "
                            "Give the person the HTML, and the steps of README.md of github.com/" + settings.repository)
         try:
-            return ToolResult(**_save(settings, repo, writer, fetcher, engine, title=title, description=description, html=html,
+            return ToolResult(**_save(settings, repo, writer, store, fetcher, engine, title=title, description=description, html=html,
                                       sources=sources, new_sources=new_sources, artifact_id=artifact_id, tags=tags))
         except ValueError as error:
             return refused(f"The dashboard was not published. Fix this and call save_artifact again:\n{error}")
@@ -186,7 +192,7 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     return mcp
 
 
-def _save(settings: Settings, repo: Repository, writer: GitHubWriter, fetcher: Fetcher, engine: Engine, *, title: str,
+def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: ArtifactStore, fetcher: Fetcher, engine: Engine, *, title: str,
           description: str, html: str, sources: list[str], new_sources: list[dict], artifact_id: str | None,
           tags: list[str]) -> dict:
     """The files of the pull request, checked, then the pull request. Raises ValueError with what to fix."""
@@ -273,20 +279,25 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, fetcher: F
     digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:7]
     branch = f"artifact/{aid}-{digest}"
     verb = "Update" if existing is not None else "Add"
-    pr = writer.find_pull_request(branch)
-    if pr is None:
-        if writer.branch_sha(branch) is None:
-            writer.create_branch_with_files(branch, settings.base_branch, files,
-                                            f"{verb} the dashboard {aid}: {title}\n\nOpened by save_artifact of the MCP server.")
-        pr_title = f"{verb} dashboard: {title}" + (" [needs mirror]" if needs_mirror else "")
-        labels = ["artifact", *([NEEDS_MIRROR] if needs_mirror else [])]
-        pr = writer.open_pull_request(branch, settings.base_branch, pr_title, _pr_body(settings, aid, meta, every, added, needs_mirror, files), labels)
+    # A new version of the artifact (its content in the database: a draft), then proposed for review: the pull request
+    # (labelled artifact, and needs-mirror when a new source needs one). The same content gives the same pull request.
+    _, n = store.save_version(aid, {
+        "id": aid, "title": title, "files": files, "branch": branch,
+        "commit_message": f"{verb} the dashboard {aid}: {title}\n\nOpened by save_artifact of the MCP server.",
+        "pr_title": f"{verb} dashboard: {title}" + (" [needs mirror]" if needs_mirror else ""),
+        "pr_body": _pr_body(settings, aid, meta, every, added, needs_mirror, files),
+        "labels": ["artifact", *([NEEDS_MIRROR] if needs_mirror else [])],
+    })
+    if getattr(store, "last_error", None):
+        log.warning("save_artifact: the database is not available, version kept in memory: %s", store.last_error)
+    pr = store.promote(aid, n)
     url = f"{settings.site_origin}/artifacts/{aid}/"
     summary = (f"Pull request opened: {pr['html_url']}. Once a maintainer merges it, the dashboard will be at {url}."
                + (f" It needs a mirror first: {'; '.join(f'{k}: {v}' for k, v in needs_mirror.items())}." if needs_mirror else ""))
     return {"content": _text(summary), "structured_content": {
         "pull_request": pr["html_url"], "number": pr.get("number"), "branch": branch, "artifact_id": aid,
-        "gallery_url": url, "update": existing is not None, "needs_mirror": needs_mirror, "files": sorted(files)}}
+        "gallery_url": url, "update": existing is not None, "needs_mirror": needs_mirror, "files": sorted(files),
+        "version": n}}
 
 
 def _browser_readable(settings: Settings, fetcher: Fetcher, source: dict) -> str | None:
@@ -334,20 +345,44 @@ def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict,
     return "\n".join(lines)
 
 
+def create_store(settings: Settings, writer: GitHubWriter | None) -> CompositeStore:
+    """The ArtifactStore of the server: Firestore when ODA_FIRESTORE_DATABASE is set (Cloud Run), else memory."""
+    records: Any = MemoryRecords()
+    if settings.firestore_database:
+        from .firestore import FirestoreRecords, metadata_project
+        project = settings.gcp_project or metadata_project()
+        if project:
+            records = FirestoreRecords(project, settings.firestore_database)
+        else:
+            log.warning("ODA_FIRESTORE_DATABASE is set but the project is unknown: the store stays in memory")
+    publisher = GitHubPublisher(writer, settings.base_branch) if writer is not None else None
+    return CompositeStore(records, publisher, report_threshold=settings.report_threshold)
+
+
 def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
     settings = settings or from_env()
     writer = kwargs.pop("writer", None)
     if writer is None and settings.github_token:
         writer = GitHubWriter.from_token(settings.github_token, settings.repository)
-    mcp = create_server(settings, writer=writer, **kwargs)
+    store = kwargs.pop("store", None) or create_store(settings, writer)
+    verifier = kwargs.pop("verifier", api.siteverify)
+    repo = kwargs.pop("repo", None) or Repository()
+    published = frozenset(repo.artifacts)
+    # The votes and reports need the Turnstile secret key and a database (a memory store would lose them at each
+    # restart and differ between instances); the tests turn them on with the memory store
+    in_memory = kwargs.pop("community_in_memory", False)
+    community = bool(settings.turnstile_secret) and (in_memory or not isinstance(getattr(store, "records", None), MemoryRecords))
+    mcp = create_server(settings, repo=repo, writer=writer, store=store if writer is not None else None, **kwargs)
     mcp_app = mcp.http_app(path=settings.mcp_path, stateless_http=True, json_response=True)
 
     async def health(_: Request) -> JSONResponse:
-        return JSONResponse({"ok": True, "bi_components": BI_COMPONENTS_VERSION, "save_artifact": writer is not None},
-                            headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "bi_components": BI_COMPONENTS_VERSION, "save_artifact": writer is not None,
+                             "community": community}, headers={"Cache-Control": "no-store"})
 
     return Starlette(
-        routes=[Route("/healthz", health), Route(f"{settings.mcp_path}/health", health), Mount("/", app=mcp_app)],
+        routes=[Route("/healthz", health), Route(f"{settings.mcp_path}/health", health),
+                *api.routes(settings, store if community else None, lambda: published, verifier=verifier),
+                Mount("/", app=mcp_app)],
         lifespan=mcp_app.lifespan,
     )
 

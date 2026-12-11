@@ -27,6 +27,11 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
 
 Every page but the 404 has a canonical link and structured data (schema.org JSON-LD: structured_data).
 
+Community features (votes, Popular / Recent sorting, reports), only when the build has the site key of the Turnstile
+widget (ODA_TURNSTILE_SITE_KEY, deploy.yml: the secret TURNSTILE_SITE_KEY written by Terraform): a vote button on each
+card and artifact page, the sort buttons of the gallery and a discreet Report button, all hidden until /api/counts
+answers (host.js); without the key, none of it is written.
+
 Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
 index (CI and deploy do).
 """
@@ -97,6 +102,25 @@ HERO_SHOT = ("renewables-europe", 1440, 940)
 
 E = html.escape
 
+# The site key of the Turnstile widget of the gallery (public; deploy.yml gives it from the secret TURNSTILE_SITE_KEY,
+# written by Terraform in unytics/terraform). Without it, the build writes no vote, sort or report control.
+TURNSTILE = "https://challenges.cloudflare.com"
+
+
+def turnstile_site_key() -> str:
+    return os.environ.get("ODA_TURNSTILE_SITE_KEY", "").strip()
+
+
+# The reasons of a report: the same as REPORT_REASONS of mcp/oda_mcp/store.py (a test checks it)
+REPORT_REASONS = {
+    "wrong-data": "Wrong or misleading figures",
+    "licence": "Licence or attribution not respected",
+    "personal-data": "Personal data",
+    "offensive": "Offensive content",
+    "spam": "Spam",
+    "other": "Something else",
+}
+
 # --- Content-Security-Policy ----------------------------------------------------------------------------------
 
 
@@ -108,19 +132,22 @@ def site_csp(sources: dict[str, dict]) -> str:
     WebAssembly of DuckDB and Pagefind, plausible.io (audience, deploy only). 'unsafe-inline' is for the frames of
     embedDashboard: a frame written inline (srcdoc) inherits the policy of its parent, and the scripts of an artifact are
     inline; the only inline script of the pages of the site is the one-line queue of Plausible. A frame adds its own policy on top (connect-src 'none': no network). DuckDB runs in a worker created
-    from a blob: URL, Pagefind in one of the site. Connections, from the Host only: the site (fragments, mirrors in /data/, Pagefind), jsDelivr
-    (the .wasm files), extensions.duckdb.org (the Parquet extension) and the hosts of the original files of the catalog.
+    from a blob: URL, Pagefind in one of the site. Connections, from the Host only: the site (fragments, mirrors in /data/, Pagefind,
+    and /api/: the votes, reports and counts of the gallery), jsDelivr (the .wasm files), extensions.duckdb.org (the
+    Parquet extension) and the hosts of the original files of the catalog. challenges.cloudflare.com: the Turnstile
+    challenge of a vote or a report (its script, loaded at the click, and its frame).
     """
     hosts = sorted({"https://" + host_of(s["original_url"]) for s in sources.values() if s.get("original_url")})
     connect = " ".join(["'self'", JSDELIVR, DUCKDB_EXTENSIONS, PLAUSIBLE, *hosts])
     return "; ".join([
         "default-src 'none'",
-        f"script-src 'self' 'unsafe-inline' {JSDELIVR} {PLAUSIBLE} 'wasm-unsafe-eval'",
+        f"script-src 'self' 'unsafe-inline' {JSDELIVR} {PLAUSIBLE} {TURNSTILE} 'wasm-unsafe-eval'",
         "worker-src 'self' blob:",
         f"connect-src {connect}",
         f"style-src 'self' 'unsafe-inline' {JSDELIVR}",
         f"font-src {JSDELIVR} data:",
         "img-src 'self' data: blob:",
+        f"frame-src {TURNSTILE}",
         "base-uri 'none'",
         "form-action 'none'",
     ])
@@ -446,8 +473,29 @@ HOME_CSS = """
 """
 
 
+COMMUNITY_CSS = """
+.vote{position:relative;z-index:2;display:inline-flex;align-items:center;gap:5px;margin-left:auto;min-height:28px;padding:0 9px;border:1px solid var(--rule);border-radius:999px;background:var(--bg);color:var(--muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
+.vote:hover{border-color:var(--accent);color:var(--accent)}
+.vote[aria-pressed="true"]{border-color:var(--accent);background:var(--tint);color:var(--accent)}
+.vote[aria-busy="true"]{opacity:.6;cursor:progress}
+.oda-actions .vote{min-height:36px;padding:0 12px;font-size:14px;margin-left:0}
+.sort{display:flex;gap:6px;align-items:center}
+.sort[hidden]{display:none}
+.results-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.challenge{position:relative;z-index:3;margin:6px 0}
+.challenge:empty{display:none}
+.report{font-size:13px;color:var(--muted);margin:10px 0 0}
+.report summary{cursor:pointer;display:inline-block;text-decoration:underline;text-underline-offset:2px}
+.report-box{display:grid;gap:8px;max-width:420px;margin-top:8px}
+.report-box select{font:inherit;padding:6px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink)}
+.report .note{margin:0;font-size:13px}
+.oda-banner{margin:0 0 10px;padding:10px 14px;border:1px solid var(--warm);border-radius:8px;color:var(--ink);background:var(--panel);font-size:14px}
+.oda-banner[hidden],.report[hidden],.vote[hidden]{display:none!important}
+"""
+
+
 def site_css() -> str:
-    return BASE_CSS + HOME_CSS
+    return BASE_CSS + HOME_CSS + COMMUNITY_CSS
 
 
 def versioned(path: str, content: str) -> str:
@@ -629,7 +677,7 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-{desc}{canon}{social}{ld}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="{THEME_SRC}"></script>
+{desc}{canon}{social}{ld}{community_meta()}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="{THEME_SRC}"></script>
 <script type="module" src="{HOST_SRC}"></script>
 <link rel="stylesheet" href="{CSS_HREF}">
 </head>
@@ -699,14 +747,78 @@ def card(aid: str, meta: dict, sources: dict[str, dict]) -> str:
     topics = topics_of(meta)
     badges = (f'<span class="badge lang" title="{E(LANGS.get(meta.get("lang", ""), ""))}">{lang.upper()}</span>'
               + "".join(f'<span class="badge">{E(t)}</span>' for t in topics))
-    return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}" data-topics="{E(' '.join(topics))}">
+    return f"""<article class="card" data-id="{E(aid)}" data-created="{E(str(meta.get('created', '')))}" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}" data-topics="{E(' '.join(topics))}">
 <a class="thumb" href="{href}" tabindex="-1" aria-hidden="true">{img}</a>
 <div class="body">
 <h3 lang="{lang}"><a href="{href}" hreflang="{lang}">{E(meta['title'])}</a></h3>
 <p lang="{lang}">{E(meta['description'])}</p>
-<div class="meta">{badges}{source_links(meta, sources)}</div>
+<div class="meta">{badges}{source_links(meta, sources)}{vote_button(aid, meta['title'])}</div>
 </div>
 </article>"""
+
+
+# --- Community: votes, sorting, reports (host.js; only with the site key of Turnstile) ---------------------------
+
+
+def community_meta() -> str:
+    key = turnstile_site_key()
+    return f'<meta name="oda-turnstile" content="{E(key)}">\n' if key else ""
+
+
+def vote_button(aid: str, title: str) -> str:
+    """A vote and its count, hidden until /api/counts answers (host.js)."""
+    if not turnstile_site_key():
+        return ""
+    return (f'<button type="button" class="vote" data-oda-vote="{E(aid)}" aria-pressed="false" hidden '
+            f'title="Vote for this dashboard" aria-label="Vote for {E(title)}">'
+            '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 9h-5v7H9v-7H4z" fill="currentColor"/></svg>'
+            '<span data-oda-votes>0</span></button>')
+
+
+def sort_buttons() -> str:
+    if not turnstile_site_key():
+        return ""
+    return ('<div class="sort" role="group" aria-label="Sort" data-oda-sorts hidden>'
+            '<button type="button" class="fbtn" data-oda-sort="recent" aria-pressed="true">Recent</button>'
+            '<button type="button" class="fbtn" data-oda-sort="popular" aria-pressed="false">Popular</button></div>')
+
+
+def report_box(aid: str) -> str:
+    """A discreet Report button: a reason, then the challenge, then the report (host.js)."""
+    if not turnstile_site_key():
+        return ""
+    options = "".join(f'<option value="{k}">{E(v)}</option>' for k, v in REPORT_REASONS.items())
+    return (f'<details class="report" data-oda-report="{E(aid)}" hidden lang="en"><summary>Report</summary>'
+            '<div class="report-box"><label for="oda-report-reason">What is wrong with this dashboard?</label>'
+            f'<select id="oda-report-reason">{options}</select>'
+            '<button type="button" class="btn ghost" data-oda-report-send>Send the report</button>'
+            '<p class="note">Reports are anonymous. A maintainer reviews them; a dashboard reported several times is '
+            'taken off the gallery until then.</p><p class="note" data-oda-report-status aria-live="polite"></p></div></details>')
+
+
+def community_note() -> str:
+    if not turnstile_site_key():
+        return ""
+    return ('<p class="count community-note" data-oda-community-note hidden>The community ranks and flags: readers vote for '
+            'the dashboards they find useful and report problems. Every publication is still reviewed by a person.</p>')
+
+
+def community_vision() -> str:
+    if not turnstile_site_key():
+        return ""
+    return ("<p>The community ranks and flags: readers <strong>vote</strong> for the dashboards they find useful and "
+            "<strong>report</strong> the ones that look wrong. Publication itself is still <strong>reviewed by a person</strong>.</p>")
+
+
+def hidden_banner(lang: str) -> str:
+    if not turnstile_site_key():
+        return ""
+    text = ("Ce tableau de bord a été signalé par des lecteurs : il est retiré de la galerie en attendant la décision d'un mainteneur."
+            if lang == "fr" else "Readers reported this dashboard: it is off the gallery until a maintainer reviews it.")
+    return f'<p class="oda-banner" data-oda-hidden-banner hidden>{text}</p>'
+
+
+
 
 
 def filters(artifacts: dict[str, dict]) -> str:
@@ -791,11 +903,11 @@ def home_page(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) ->
 <div class="search" id="search"></div>
 <div class="catalog">
 <div class="side">{filters(artifacts)}<div class="srcs"><span class="flabel">Sources</span>{src_list}<a href="/sources/">All sources and licences</a></div></div>
-<div class="results"><p class="count" data-oda-count aria-live="polite">{n} dashboards</p>
+<div class="results"><div class="results-head"><p class="count" data-oda-count aria-live="polite">{n} dashboards</p>{sort_buttons()}</div>
 <div class="rows" data-oda-cards>
 {chr(10).join(card(a, artifacts[a], sources) for a in order)}
 </div>
-<p class="empty" data-oda-empty hidden>No dashboard for these filters.</p></div>
+<p class="empty" data-oda-empty hidden>No dashboard for these filters.</p>{community_note()}</div>
 </div>
 </section>
 <section class="block claude" id="claude" aria-labelledby="claude-title">
@@ -867,6 +979,7 @@ not with a tool picked for them. And when an analysis is worth keeping, it shoul
 everyone can open</strong>, here.</p>
 <p>Governance is that of <strong>open source</strong>: each proposal is a pull request, <strong>reviewed by a person</strong> before it is published.
 But you <strong>never have to open a repository</strong>: everything goes through the connector, from your Claude.</p>
+{community_vision()}
 <h2>From your Claude to everyone</h2>
 {CYCLE}
 <ol>
@@ -1262,8 +1375,9 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
         for sid in meta.get("sources", []))
     body = f"""<div class="wrap"><div class="oda-bar">
 <div class="oda-crumbs"><a href="/" data-pagefind-ignore>{t['gallery']}</a><span aria-hidden="true" data-pagefind-ignore>/</span><h1>{E(meta['title'])}</h1></div>
-<div class="oda-actions" data-pagefind-ignore><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html" data-oda-download>{t['download']}</a></div>
+<div class="oda-actions" data-pagefind-ignore>{vote_button(aid, meta['title'])}<a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html" data-oda-download>{t['download']}</a></div>
 </div>
+{hidden_banner(lang)}
 <div data-oda-artifact="{E(aid)}" data-lang="{E(lang)}" data-title="{E(meta['title'])}" hidden data-pagefind-filter="type:Dashboard" data-pagefind-meta="image:/artifacts/{E(aid)}/thumbnail.png"></div>
 <noscript><p>{t['noscript']}</p></noscript></div>"""
     # A <section>, not a <footer>: Pagefind skips <footer> elements, and this is the text of the page
@@ -1276,7 +1390,7 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 <div class="reuse"><h2>{t['reuse']}</h2>
 <p>{t['reuse_text']}</p>
 <p class="oda-actions"><a class="btn ghost" href="/artifacts/{E(aid)}/{E(aid)}.html" download="{E(aid)}.html">{t['download']}</a><a class="btn ghost" href="{REPO_URL}/tree/main/artifacts/{E(aid)}">{t['code']}</a></p>
-<p><a href="/use-in-claude/">{t['claude']}</a></p></div>
+<p><a href="/use-in-claude/">{t['claude']}</a></p>{report_box(aid)}</div>
 <!--oda-text--><details><summary>{t['text']}</summary><div class="oda-text">
 {fragment_text(fragment)}
 </div></details><!--/oda-text-->

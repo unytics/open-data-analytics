@@ -58,10 +58,13 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Validate
         run: python scripts/validate.py
+      # TURNSTILE_SITE_KEY: the site key of the Turnstile widget (public), written by Terraform once the server can
+      # check its challenges; until then the build writes no vote, sort or report control
       - name: Build the site (with the audience measurement of the published site, Plausible)
         run: python scripts/build_site.py
         env:
           ODA_ANALYTICS: "1"
+          ODA_TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
       - name: Fresh thumbnails (an artifact that fails keeps its committed thumbnail)
         run: node scripts/render.mjs --no-fail
       - name: Search index

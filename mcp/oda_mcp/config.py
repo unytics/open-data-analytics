@@ -28,6 +28,16 @@ class Settings:
     github_token: str | None = field(default=None, repr=False)
     cache_dir: Path = Path(tempfile.gettempdir()) / "oda-mcp-cache"
 
+    # Community features of the gallery (api.py): votes, reports, counts. Off until both are set (deploy-mcp.yml sets
+    # them once Terraform has created the database and the Turnstile widget): /api/ then answers 503 and the gallery
+    # shows no button.
+    turnstile_secret: str | None = field(default=None, repr=False)
+    firestore_database: str | None = None
+    gcp_project: str | None = None
+    report_threshold: int = 3
+    community_per_minute: int = 10      # votes and reports per client address
+    community_per_minute_all: int = 300
+
     # query and run_queries: DuckDB
     duckdb_memory: str = "1GB"
     duckdb_threads: int = 2
@@ -67,6 +77,9 @@ def from_env() -> Settings:
         repository=os.environ.get("GITHUB_REPOSITORY_ODA") or defaults.repository,
         base_branch=os.environ.get("GITHUB_BASE_BRANCH_ODA") or defaults.base_branch,
         github_token=os.environ.get("GITHUB_TOKEN_ODA") or None,
+        turnstile_secret=os.environ.get("TURNSTILE_SECRET") or None,
+        firestore_database=os.environ.get("ODA_FIRESTORE_DATABASE") or None,
+        gcp_project=os.environ.get("ODA_GCP_PROJECT") or None,
         cache_dir=Path(os.environ.get("ODA_CACHE_DIR") or defaults.cache_dir),
         duckdb_memory=os.environ.get("ODA_DUCKDB_MEMORY") or defaults.duckdb_memory,
         duckdb_threads=_int("ODA_DUCKDB_THREADS", defaults.duckdb_threads),

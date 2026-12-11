@@ -1,0 +1,184 @@
+"""The HTTP API of the community features of the gallery, on the same service as /mcp (the Cloudflare Worker forwards
+https://opendata.unytics.io/api/ here):
+
+    GET  /api/counts                      {artifacts: {id: {votes, reports, hidden}}, threshold}: the published
+                                          artifacts only; Cache-Control 60 s (Cloudflare keeps it at the edge)
+    POST /api/artifacts/{id}/vote         {token, vote: true|false} -> {voted, votes}; vote false takes it back
+    POST /api/artifacts/{id}/report       {token, reason} -> {reported, reports}; reason from REPORT_REASONS
+
+Every POST needs the answer of the Turnstile challenge of the page (`token`), checked here with Cloudflare
+(siteverify) before anything is written: no token, no vote. A reader is a fingerprint: an HMAC of their address,
+their user agent and the id of the artifact, keyed with a secret of the server (derived from the Turnstile secret key).
+Neither the address nor the user agent is stored or logged; there is no cookie. One vote and one report per
+fingerprint (ArtifactStore). Limits per address (in memory, per instance) on top. CORS: the gallery only; a POST
+from another origin is refused.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Callable, Iterable
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from .config import Settings
+from .limits import ALL, Limiter, RateLimited, client_address
+from .repo import ID_RE
+from .store import REPORT_REASONS, ArtifactStore, StoreUnavailable
+
+log = logging.getLogger("oda_mcp.api")
+SITEVERIFY = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+MAX_BODY = 4096
+COUNTS_TTL_S = 60
+NO_STORE = {"Cache-Control": "no-store"}
+
+# (secret, token, remote address) -> the answer of siteverify ({success, hostname, action, ...})
+Verifier = Callable[[str, str, str], dict]
+
+
+def siteverify(secret: str, token: str, remote: str) -> dict:
+    data = urllib.parse.urlencode({"secret": secret, "response": token, "remoteip": remote}).encode()
+    request = urllib.request.Request(SITEVERIFY, data=data, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        log.warning("siteverify failed: %s", type(error).__name__)
+        return {"success": False, "error-codes": ["unreachable"]}
+
+
+def fingerprint_key(turnstile_secret: str) -> bytes:
+    """The key of the fingerprints: derived from the Turnstile secret key (a secret of the server), never stored.
+    A rotation of that key gives new fingerprints: readers may then vote again, once."""
+    return hmac.new(turnstile_secret.encode(), b"oda-fingerprint-v1", hashlib.sha256).digest()
+
+
+def fingerprint(key: bytes, address: str, user_agent: str, artifact_id: str) -> str:
+    return hmac.new(key, f"{address}\n{user_agent}\n{artifact_id}".encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def routes(settings: Settings, store: ArtifactStore | None, published: Callable[[], Iterable[str]], *,
+           verifier: Verifier = siteverify, limiter: Limiter | None = None) -> list[Route]:
+    """The routes of /api/. Off (503, nothing written) without a store or a Turnstile secret key."""
+    limiter = limiter or Limiter()
+    origin = settings.site_origin
+    hostname = urllib.parse.urlparse(origin).hostname
+    ready = store is not None and bool(settings.turnstile_secret)
+    key = fingerprint_key(settings.turnstile_secret) if settings.turnstile_secret else b""
+    cache: dict[str, Any] = {"at": 0.0, "body": None}
+
+    def cors(request: Request, headers: dict[str, str] | None = None) -> dict[str, str]:
+        out = {**(headers or {}), "Vary": "Origin"}
+        if request.headers.get("origin") == origin:
+            out["Access-Control-Allow-Origin"] = origin
+        return out
+
+    def answer(request: Request, body: dict, status: int = 200, headers: dict[str, str] | None = None) -> JSONResponse:
+        return JSONResponse(body, status_code=status, headers=cors(request, headers or NO_STORE))
+
+    def off(request: Request) -> JSONResponse:
+        return answer(request, {"error": "The votes and reports of the gallery are not available on this server yet."}, 503)
+
+    async def counts(request: Request) -> Response:
+        if not ready:
+            return off(request)
+        if time.monotonic() - cache["at"] > COUNTS_TTL_S / 2 or cache["body"] is None:
+            try:
+                every = await run_in_threadpool(store.counts)  # type: ignore[union-attr]
+            except StoreUnavailable as error:
+                log.warning("counts: %s", error)
+                return off(request)
+            ids = set(published())
+            cache["body"] = {"artifacts": {aid: {"votes": c.votes, "reports": c.reports, "hidden": c.hidden}
+                                           for aid, c in sorted(every.items()) if aid in ids},
+                             "threshold": settings.report_threshold}
+            cache["at"] = time.monotonic()
+        return answer(request, cache["body"], headers={"Cache-Control": f"public, max-age={COUNTS_TTL_S}, s-maxage={COUNTS_TTL_S}"})
+
+    async def checked(request: Request, action: str) -> tuple[str, dict] | JSONResponse:
+        """The id and the body of a POST, once every guard passed; or the refusal."""
+        if not ready:
+            return off(request)
+        sent_from = request.headers.get("origin")
+        if sent_from and sent_from != origin:
+            return answer(request, {"error": "Only the gallery may vote or report."}, 403)
+        address = client_address(dict(request.headers), request.client.host if request.client else None)
+        try:
+            limiter.hit("community", address, settings.community_per_minute, 60)
+            limiter.hit("community", ALL, settings.community_per_minute_all, 60)
+        except RateLimited as error:
+            return answer(request, {"error": str(error)}, 429, {**NO_STORE, "Retry-After": "60"})
+        aid = request.path_params["artifact_id"]
+        if not ID_RE.match(aid) or aid not in set(published()):
+            return answer(request, {"error": "No such dashboard in the gallery."}, 404)
+        raw = await request.body()
+        if len(raw) > MAX_BODY:
+            return answer(request, {"error": "Body too large."}, 413)
+        try:
+            body = json.loads(raw or b"{}")
+            assert isinstance(body, dict)
+        except (ValueError, AssertionError):
+            return answer(request, {"error": "A JSON object is expected."}, 400)
+        token = body.get("token")
+        if not isinstance(token, str) or not token or len(token) > 2048:
+            return answer(request, {"error": "The challenge of the page (Turnstile) is missing."}, 403)
+        result = await run_in_threadpool(verifier, settings.turnstile_secret, token, address)  # type: ignore[arg-type]
+        if (not result.get("success") or (result.get("hostname") and result.get("hostname") != hostname)
+                or (result.get("action") and result.get("action") != action)):
+            return answer(request, {"error": "The challenge of the page (Turnstile) failed: reload the page and try again."}, 403)
+        return fingerprint(key, address, request.headers.get("user-agent", ""), aid), body
+
+    async def vote(request: Request) -> Response:
+        guard = await checked(request, "vote")
+        if isinstance(guard, Response):
+            return guard
+        fp, body = guard
+        on = body.get("vote", True)
+        if not isinstance(on, bool):
+            return answer(request, {"error": "vote is true or false."}, 400)
+        try:
+            voted, votes = await run_in_threadpool(store.vote, request.path_params["artifact_id"], fp, on)  # type: ignore[union-attr]
+        except StoreUnavailable as error:
+            log.warning("vote: %s", error)
+            return off(request)
+        cache["body"] = None
+        return answer(request, {"voted": voted, "votes": votes})
+
+    async def report(request: Request) -> Response:
+        guard = await checked(request, "report")
+        if isinstance(guard, Response):
+            return guard
+        fp, body = guard
+        reason = body.get("reason")
+        if reason not in REPORT_REASONS:
+            return answer(request, {"error": f"reason is one of {', '.join(REPORT_REASONS)}."}, 400)
+        try:
+            new, reports = await run_in_threadpool(store.report, request.path_params["artifact_id"], fp, reason)  # type: ignore[union-attr]
+        except StoreUnavailable as error:
+            log.warning("report: %s", error)
+            return off(request)
+        cache["body"] = None
+        return answer(request, {"reported": True, "new": new, "reports": reports})
+
+    async def preflight(request: Request) -> Response:
+        headers = cors(request, {"Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type",
+                                 "Access-Control-Max-Age": "86400", **NO_STORE})
+        return Response(status_code=204 if "Access-Control-Allow-Origin" in headers else 403, headers=headers)
+
+    return [
+        Route("/api/counts", counts, methods=["GET", "HEAD"]),
+        Route("/api/artifacts/{artifact_id}/vote", vote, methods=["POST"]),
+        Route("/api/artifacts/{artifact_id}/report", report, methods=["POST"]),
+        Route("/api/{rest:path}", preflight, methods=["OPTIONS"]),
+    ]
