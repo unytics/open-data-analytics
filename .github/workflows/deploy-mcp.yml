@@ -3,9 +3,10 @@
 #
 # The infrastructure is managed by Terraform in unytics/terraform: the service opendata-mcp (its runtime account
 # opendata-mcp, its limits, its public access), the Artifact Registry repository opendata, the secret
-# opendata-github-token (the GitHub token of save_artifact, in Secret Manager), the deployment account
+# opendata-mcp-github-token (the GitHub token of save_artifact, in Secret Manager), the deployment account
 # opendata-deployer (Workload Identity Federation, no key), the Worker and its route, and the four secrets of this
-# repository this workflow reads: GCP_PROJECT_ID, GCP_REGION, GCP_SERVICE_ACCOUNT, GCP_WORKLOAD_IDENTITY_PROVIDER.
+# repository this workflow reads: GCP_PROJECT_ID, GCP_REGION, GCP_DEPLOYER_SERVICE_ACCOUNT,
+# GCP_WORKLOAD_IDENTITY_PROVIDER.
 # This workflow only builds the image, pushes it and deploys a new revision of the service.
 #
 # Runs on main only (after a merge) and by hand; never on a pull request: the gallery does not depend on it.
@@ -54,11 +55,11 @@ jobs:
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           GCP_REGION: ${{ secrets.GCP_REGION }}
-          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
         run: |
           missing=()
-          for name in GCP_PROJECT_ID GCP_REGION GCP_SERVICE_ACCOUNT GCP_WORKLOAD_IDENTITY_PROVIDER; do
+          for name in GCP_PROJECT_ID GCP_REGION GCP_DEPLOYER_SERVICE_ACCOUNT GCP_WORKLOAD_IDENTITY_PROVIDER; do
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
@@ -71,7 +72,7 @@ jobs:
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          service_account: ${{ secrets.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
@@ -92,9 +93,10 @@ jobs:
             --min-instances 0 --max-instances 2 --concurrency 20 \
             --cpu 2 --memory 4Gi --timeout 300 \
             --set-env-vars "PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2" \
-            --update-secrets GITHUB_TOKEN_ODA=opendata-github-token:latest --quiet
-          # The secret opendata-github-token (Secret Manager, managed by Terraform) is the GitHub token of save_artifact;
-          # only the runtime account reads it. Public access (allUsers invoker) is managed by Terraform too.
+            --update-secrets GITHUB_TOKEN_ODA=opendata-mcp-github-token:latest --quiet
+          # The secret opendata-mcp-github-token (Secret Manager, managed by Terraform) is the GitHub token of
+          # save_artifact; only the runtime account opendata-mcp reads it. Public access (allUsers invoker) is managed
+          # by Terraform too.
 
       - name: Smoke test
         run: |
