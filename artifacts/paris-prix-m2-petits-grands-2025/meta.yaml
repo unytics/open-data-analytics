@@ -1,0 +1,13 @@
+id: paris-prix-m2-petits-grands-2025
+title: 'Prix au m² des appartements à Paris en 2025 : petits (moins de 30 m²) contre grands (80 m² et plus)'
+description: Prix médian au m² des ventes d'un seul appartement à Paris en 2025, par arrondissement, pour les petites
+  surfaces (moins de 30 m²) et les grandes (80 m² et plus). Les grands sont plus chers au m² dans le centre et l'ouest,
+  moins chers dans l'est et le sud. Données DVF géolocalisées (DGFiP, Etalab).
+lang: fr
+sources:
+- dvf-paris-2025
+created: 2026-12-11
+tags:
+- immobilier
+- logement
+- paris

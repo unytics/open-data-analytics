@@ -1,0 +1,12 @@
+<style>.note{color:color-mix(in srgb,CanvasText 65%,transparent)}</style>
+<source-table name="dvf_paris_2025" url="../../data/dvf-paris-2025.parquet" format="parquet"></source-table>
+<h1>À Paris, le m² des grands appartements coûte plus cher que celui des petits dans le centre et l'ouest, moins cher dans l'est</h1>
+<p>Prix médian au m² des ventes d'un seul appartement à Paris en 2025, pour les petites surfaces (moins de 30 m²) et les grandes (80 m² et plus). Source : Demandes de valeurs foncières géolocalisées (DGFiP, Etalab). Cliquez sur un arrondissement pour filtrer la page.</p>
+<bi-row>
+  <score-card title="Moins de 30 m² : prix médian (€/m²)" table="dvf_paris_2025" measure="median(case when surface < 30 then prix_m2 end)" format="eur"></score-card>
+  <score-card title="80 m² et plus : prix médian (€/m²)" table="dvf_paris_2025" measure="median(case when surface >= 80 then prix_m2 end)" format="eur"></score-card>
+  <score-card title="Écart des grands sur les petits" table="dvf_paris_2025" measure="median(case when surface >= 80 then prix_m2 end) / median(case when surface < 30 then prix_m2 end) - 1" format="pct"></score-card>
+</bi-row>
+<bar-chart title="Prix médian au m² par arrondissement (€/m²)" table="dvf_paris_2025" by="arrondissement" measure="median(case when surface < 30 then prix_m2 end) as Moins_de_30_m2, median(case when surface >= 80 then prix_m2 end) as Plus_de_80_m2" format="eur" sort-by="arrondissement asc" horizontal height="560px"></bar-chart>
+<data-table title="Le détail par arrondissement" table="dvf_paris_2025" by="arrondissement" measure="median(case when surface < 30 then prix_m2 end) as Petits_eur_m2, count(case when surface < 30 then 1 end) as Ventes_petits, median(case when surface >= 80 then prix_m2 end) as Grands_eur_m2, count(case when surface >= 80 then 1 end) as Ventes_grands, median(case when surface >= 80 then prix_m2 end) / median(case when surface < 30 then prix_m2 end) - 1 as Ecart" format="Petits_eur_m2:eur, Ventes_petits:int, Grands_eur_m2:eur, Ventes_grands:int, Ecart:pct:delta" sort-by="arrondissement asc" download="csv"></data-table>
+<p class="note">Seules sont retenues les ventes d'un seul appartement de 9 m² au moins. Le prix au m² est le prix de vente divisé par la surface bâtie ; la médiane partage les ventes en deux moitiés égales. L'écart compare la médiane des 80 m² et plus à celle des moins de 30 m².</p>
