@@ -13,6 +13,8 @@ licence: Licence Ouverte 2.0 (Etalab), with the DVF conditions of use
 licence_url: https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres/
 attribution: "DGFiP, Demandes de valeurs foncières géolocalisées (Etalab), Licence Ouverte 2.0"
 update_frequency: twice a year
+temporal_coverage: "2025"
+spatial_coverage: Paris, France
 tags: [housing, prices, paris, france]
 columns:
   - {name: date_mutation, type: DATE, description: Date of the sale}

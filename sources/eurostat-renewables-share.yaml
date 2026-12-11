@@ -13,6 +13,8 @@ licence: CC BY 4.0 (Eurostat reuse policy)
 licence_url: https://ec.europa.eu/eurostat/about-us/policies/copyright
 attribution: "Eurostat, nrg_ind_ren, CC BY 4.0"
 update_frequency: yearly
+temporal_coverage: "2004/.."
+spatial_coverage: Europe
 tags: [energy, renewables, europe]
 columns:
   - {name: nrg_bal, type: VARCHAR, description: "REN (all uses), REN_ELC (electricity), REN_HEAT_CL (heating and cooling), REN_TRA (transport)"}

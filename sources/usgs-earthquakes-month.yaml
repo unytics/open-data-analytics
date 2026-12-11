@@ -14,6 +14,7 @@ licence: Public domain (U.S. Government)
 licence_url: https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits
 attribution: "U.S. Geological Survey, Earthquake Hazards Program, all_month feed (public domain)"
 update_frequency: every minute
+spatial_coverage: World
 tags: [earth, earthquakes, world]
 columns:
   - {name: time, type: TIMESTAMPTZ, description: Time of the event (UTC)}

@@ -124,6 +124,15 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   `favicon.svg`), `theme-color` (the cyan of BI Components), Open Graph and a `summary_large_image` Twitter card with
   absolute addresses. The page of an artifact shares its own title, description and thumbnail; the other pages share
   `og-image.png` (made by `scripts/brand_assets.mjs` from a real dashboard). `host.js` swaps these tags on navigation.
+- **Search engines and assistants**: every page but the 404 has a canonical link (absolute, https, with the final slash
+  of the sitemap) and `lang` of its content (`lang` of `meta.yaml` for a dashboard, so `fr` and `og:locale` `fr_FR` for
+  a French one; the header, in English, says `lang="en"`). Structured data (schema.org JSON-LD, `structured_data` of
+  `build_site.py`): the home page is a `WebSite` published by the `Organization` Unytics; a source page is a `Dataset`
+  (licence, creator, files as `DataDownload`, columns, coverage from the optional `temporal_coverage` and
+  `spatial_coverage` of its YAML), for Google Dataset Search; the page of a dashboard is a `CreativeWork` based on
+  those Datasets, with its language, dates and thumbnail; both have a `BreadcrumbList`. No `SearchAction`: the search
+  has no address of its own. `/llms.txt` (llmstxt.org) lists the connector, the pages about the gallery, every
+  dashboard and every source with its licence; it is not in the sitemap (not a page).
 - **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
   the page (link to unytics.io/bi-components), and the GitHub repository.
 - **Audience**: Plausible (`data-domain="unytics.io"`, the site of BI Components, filtered by hostname), in the
@@ -204,6 +213,8 @@ licence: Licence Ouverte 2.0 (Etalab)
 licence_url: https://...
 attribution: "The exact credit line the licence asks for"
 update_frequency: yearly
+temporal_coverage: "2025"   # optional, ISO 8601: "2025", "2004/.." (open-ended); left out for a rolling feed
+spatial_coverage: France    # optional: the place the data covers
 tags: [energy]
 columns:
   - {name: col, type: DOUBLE, description: What it is}

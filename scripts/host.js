@@ -220,8 +220,9 @@ async function navigate(url, push) {
   // The sections of the header, with the current one (aria-current) of the new page
   const sections = doc.querySelector('header.site nav');
   if (sections) document.querySelector('header.site nav')?.replaceWith(sections);
-  // The description, Open Graph and Twitter tags of the new page (for the share buttons of the browser and extensions)
-  const SOCIAL = 'meta[name="description"], meta[property^="og:"], meta[name^="twitter:"]';
+  // The description, canonical link, Open Graph and Twitter tags and structured data (JSON-LD) of the new page (for
+  // the share buttons of the browser and extensions)
+  const SOCIAL = 'meta[name="description"], link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"], script[type="application/ld+json"]';
   document.head.querySelectorAll(SOCIAL).forEach((m) => m.remove());
   const csp = document.head.querySelector('meta[http-equiv="Content-Security-Policy"]');
   const anchor = document.head.querySelector('meta[name="theme-color"]') || csp;

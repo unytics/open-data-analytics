@@ -23,6 +23,9 @@ sandboxed frame, its tables loaded by DuckDB-WASM in the Host. The build writes:
   (scripts/brand_assets.mjs);
 - /data/: the Parquet mirrors; /catalog.json: artifacts and sources, for tools;
 - /sitemap.xml: every page written above but the 404 (scripts/sitemap.py); /robots.txt comes from static/.
+- /llms.txt (llmstxt.org): the connector, the pages about the gallery, every dashboard and source (not in the sitemap).
+
+Every page but the 404 has a canonical link and structured data (schema.org JSON-LD: structured_data).
 
 Every page has the same Content-Security-Policy (SITE_CSP). Run `npx pagefind --site _site` afterwards for the search
 index (CI and deploy do).
@@ -56,7 +59,7 @@ from catalog import (  # noqa: E402
     load_artifacts,
     load_sources,
 )
-from sitemap import sitemap_xml  # noqa: E402
+from sitemap import lastmod, sitemap_xml  # noqa: E402
 
 REPO_URL = "https://github.com/unytics/open-data-analytics"
 BI_URL = "https://unytics.io/bi-components/"
@@ -488,11 +491,111 @@ def social_tags(*, title: str, description: str, path: str, lang: str, og_type: 
 """
 
 
+# --- Structured data (schema.org, JSON-LD) -----------------------------------------------------------------------
+#
+# In the <head> of each page, one <script type="application/ld+json"> with a @graph: the home page is a WebSite of
+# Unytics (Organization); a source page is a Dataset (Google Dataset Search: name, description, licence, creator,
+# distribution...); the page of an artifact is a CreativeWork based on the Datasets of its sources; both have a
+# BreadcrumbList that follows the crumbs shown on the page. No SearchAction: the search of the site (Pagefind) has no
+# address of its own. Every address is absolute, with the final slash of the canonical link and the sitemap.
+
+ORG_ID = UNYTICS_URL + "/#organization"
+WEBSITE_ID = SITE_URL + "/#website"
+# The logo Unytics publishes on its own site (unytics.io: the image of its pages for social networks)
+UNYTICS_LOGO = UNYTICS_URL + "/assets/unytics_social_image.png"
+# The media type of each format of sources/*.yaml (encodingFormat of a DataDownload)
+MEDIA_TYPES = {"csv": "text/csv", "tsv": "text/tab-separated-values", "json": "application/json",
+               "parquet": "application/vnd.apache.parquet", "csv.gz": "application/gzip"}
+
+
+def organization() -> dict:
+    return {"@type": "Organization", "@id": ORG_ID, "name": "Unytics", "url": UNYTICS_URL,
+            "logo": {"@type": "ImageObject", "url": UNYTICS_LOGO}}
+
+
+def website() -> dict:
+    return {"@type": "WebSite", "@id": WEBSITE_ID, "name": SITE_NAME, "url": SITE_URL + "/", "inLanguage": "en",
+            "description": SITE_DESCRIPTION, "publisher": {"@id": ORG_ID}}
+
+
+def breadcrumbs(*crumbs: tuple[str, str]) -> dict:
+    """(name, path) from the top: the crumbs the page shows, then the page itself."""
+    return {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i, "name": name, "item": SITE_URL + path}
+        for i, (name, path) in enumerate(crumbs, start=1)]}
+
+
+def dataset(sid: str, s: dict) -> dict:
+    """A source as a schema.org Dataset (https://developers.google.com/search/docs/appearance/structured-data/dataset):
+    its own page here describes it; the files are the original of the publisher and, when there is one, the Parquet
+    mirror of the site. Coverage only when sources/<id>.yaml states it."""
+    url = f"{SITE_URL}/sources/{sid}/"
+    publisher = {"@type": "Organization", "name": s["publisher"]}
+    files = [{"@type": "DataDownload", "contentUrl": s["original_url"],
+              "encodingFormat": MEDIA_TYPES.get(s["format"], s["format"])}]
+    if s.get("mirror"):
+        files.append({"@type": "DataDownload", "contentUrl": f"{SITE_URL}/{s['mirror']}",
+                      "encodingFormat": MEDIA_TYPES["parquet"], "description": "Parquet mirror of Open Data Analytics"})
+    data = {
+        "@type": "Dataset", "@id": url + "#dataset", "name": s["title"], "description": s["description"], "url": url,
+        "isBasedOn": s["homepage"], "license": s["licence_url"], "creditText": s["attribution"],
+        "isAccessibleForFree": True, "creator": publisher, "publisher": publisher,
+        "keywords": s.get("tags", []), "distribution": files,
+        "variableMeasured": [{"@type": "PropertyValue", "name": str(c["name"]), "description": str(c["description"])}
+                             for c in s.get("columns", [])],
+        "includedInDataCatalog": {"@type": "DataCatalog", "name": f"{SITE_NAME}: sources", "url": SITE_URL + "/sources/"},
+    }
+    if s.get("temporal_coverage"):
+        data["temporalCoverage"] = str(s["temporal_coverage"])
+    if s.get("spatial_coverage"):
+        data["spatialCoverage"] = {"@type": "Place", "name": s["spatial_coverage"]}
+    if not data["keywords"]:
+        del data["keywords"]
+    return data
+
+
+def dashboard(aid: str, meta: dict, sources: dict[str, dict], src: Path = ARTIFACTS_DIR) -> dict:
+    """An artifact as a schema.org CreativeWork, based on the Datasets of its sources."""
+    url = f"{SITE_URL}/artifacts/{aid}/"
+    data = {
+        "@type": "CreativeWork", "@id": url + "#dashboard", "name": meta["title"], "description": meta["description"],
+        "url": url, "inLanguage": meta.get("lang", "en"), "genre": "Dashboard",
+        "image": f"{SITE_URL}/artifacts/{aid}/thumbnail.png", "thumbnailUrl": f"{SITE_URL}/artifacts/{aid}/thumbnail.png",
+        "isAccessibleForFree": True, "publisher": {"@id": ORG_ID}, "isPartOf": {"@id": WEBSITE_ID},
+        # References to the Datasets of the source pages (by @id), not Datasets of their own: a page holds one whole
+        # Dataset per source, its own
+        "isBasedOn": [{"@id": f"{SITE_URL}/sources/{sid}/#dataset", "name": sources[sid]["title"],
+                       "url": f"{SITE_URL}/sources/{sid}/"} for sid in meta.get("sources", [])],
+    }
+    if meta.get("created"):
+        data["dateCreated"] = str(meta["created"])
+    modified = lastmod(f"artifacts/{aid}/", src, {aid: meta})
+    if modified:
+        data["dateModified"] = modified
+    if meta.get("tags"):
+        data["keywords"] = meta["tags"]
+    return data
+
+
+def structured_data(graph: list[dict]) -> str:
+    """The JSON-LD of a page; "<" written as its JSON escape, so no text of the catalog can close the script element."""
+    text = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False, separators=(",", ":"))
+    text = text.replace("<", "\\u003c")
+    return f'<script type="application/ld+json">{text}</script>\n'
+
+
 def layout(title: str, body: str, *, csp: str, after: str = "", description: str = "", lang: str = "en",
            pagefind_body: bool = False, section: str = "", path: str = "/", og_title: str = "",
-           og_type: str = "website", image: tuple[str, int, int, str] = OG_IMAGE) -> str:
+           og_type: str = "website", image: tuple[str, int, int, str] = OG_IMAGE, canonical: bool = True,
+           graph: list[dict] | None = None) -> str:
+    """A page of the Host. `path` is its address (with its final slash, as in the sitemap): canonical link and og:url.
+    `graph`: its structured data (schema.org JSON-LD, see structured_data); `lang`: the language of its content (the
+    header and the skip link, always in English, say so when the page is not)."""
     pf = " data-pagefind-body" if pagefind_body else ""
     desc = f'<meta name="description" content="{E(description)}">\n' if description else ""
+    canon = f'<link rel="canonical" href="{SITE_URL}{E(path)}">\n' if canonical else ""
+    ld = structured_data(graph) if graph else ""
+    chrome = "" if lang == "en" else ' lang="en"'
     social = social_tags(title=og_title or title, description=description or SITE_DESCRIPTION, path=path, lang=lang,
                          og_type=og_type, image=image)
     def nav(href: str, label: str, key: str) -> str:
@@ -505,13 +608,13 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="{THEME_SRC}"></script>
+{desc}{canon}{social}{ld}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="{THEME_SRC}"></script>
 <script type="module" src="{HOST_SRC}"></script>
 <link rel="stylesheet" href="{CSS_HREF}">
 </head>
 <body>
-<a class="skip" href="#oda-main">Skip to content</a>
-<header class="site"><div class="wrap">
+<a class="skip" href="#oda-main"{chrome}>Skip to content</a>
+<header class="site"{chrome}><div class="wrap">
 <a class="home" href="/">{MARK}<span>Open Data Analytics</span></a>
 <nav aria-label="Site">{nav("/", "Dashboards", "home")}{nav("/sources/", "Sources", "sources")}{nav("/use-in-claude/", "Use in Claude", "claude")}{nav("/vision/", "Vision", "vision")}{nav(REPO_URL, "GitHub", "")}</nav>
 {theme_button()}
@@ -578,8 +681,8 @@ def card(aid: str, meta: dict, sources: dict[str, dict]) -> str:
     return f"""<article class="card" data-sources="{E(' '.join(meta.get('sources', [])))}" data-lang="{lang}" data-topics="{E(' '.join(topics))}">
 <a class="thumb" href="{href}" tabindex="-1" aria-hidden="true">{img}</a>
 <div class="body">
-<h3><a href="{href}" hreflang="{lang}">{E(meta['title'])}</a></h3>
-<p>{E(meta['description'])}</p>
+<h3 lang="{lang}"><a href="{href}" hreflang="{lang}">{E(meta['title'])}</a></h3>
+<p lang="{lang}">{E(meta['description'])}</p>
 <div class="meta">{badges}{source_links(meta, sources)}</div>
 </div>
 </article>"""
@@ -682,7 +785,7 @@ DuckDB and build a dashboard with you.</p>
 </section>
 </div>"""
     return layout(f"{HEADLINE} | {SITE_NAME}", body, csp=csp, section="home", og_title=HEADLINE,
-                  description=SITE_DESCRIPTION)
+                  description=SITE_DESCRIPTION, graph=[website(), organization()])
 
 
 def sources_index(artifacts: dict[str, dict], sources: dict[str, dict], csp: str) -> str:
@@ -966,6 +1069,8 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
     if s.get("mirror"):
         mirror = (f'<dt>Mirror</dt><dd><a href="/{E(s["mirror"])}">{E(s["mirror"])}</a> '
                   f'(Parquet, refreshed {E(str(s.get("mirror_refreshed", "")))})</dd>')
+    covered = [str(s[k]).replace("/..", " onwards") for k in ("temporal_coverage", "spatial_coverage") if s.get(k)]
+    coverage = f"<dt>Coverage</dt><dd>{E(', '.join(covered))}</dd>\n" if covered else ""
     sql = (f"<h2>How the mirror is made</h2><pre><code>{E(s['mirror_sql'].strip())}</code></pre>"
            if s.get("mirror_sql") else "")
     notes = f"<h2>Notes</h2><p>{E(s['notes'])}</p>" if s.get("notes") else ""
@@ -981,7 +1086,7 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
 <dt>Dataset page</dt><dd><a href="{E(s['homepage'])}">{E(s['homepage'])}</a></dd>
 <dt>Original file</dt><dd><a href="{E(s['original_url'])}">{E(s['original_url'])}</a> ({E(s['format'])}{', ' + E(s['size']) if s.get('size') else ''})</dd>
 <dt>Updated</dt><dd>{E(s['update_frequency'])}</dd>
-{mirror}
+{coverage}{mirror}
 </dl>
 <section class="block" data-pagefind-ignore><h2>Dashboards using this source</h2>
 <div class="grid">{cards or '<p>None yet.</p>'}</div></section>
@@ -989,8 +1094,9 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
 <div class="scroll"><table class="stack cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th></tr></thead><tbody>{cols}</tbody></table></div>
 {sql}{notes}
 </div>"""
+    graph = [dataset(sid, s), breadcrumbs(("Sources", "/sources/"), (s["title"], f"/sources/{sid}/"))]
     return layout(f"{s['title']}: Open Data Analytics", body, csp=csp, description=s["description"][:300],
-                  pagefind_body=True, section="sources", path=f"/sources/{sid}/")
+                  pagefind_body=True, section="sources", path=f"/sources/{sid}/", graph=graph)
 
 
 # --- Artifacts --------------------------------------------------------------------------------------------------
@@ -1102,9 +1208,11 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
 {fragment_text(fragment)}
 </div></details>
 </section>"""
+    graph = [dashboard(aid, meta, sources, src), organization(),
+             breadcrumbs((t["gallery"], "/"), (meta["title"], f"/artifacts/{aid}/"))]
     return layout(f"{meta['title']}: Open Data Analytics", body, csp=csp, after=after, description=meta["description"],
                   lang=lang, pagefind_body=True, section="home", path=f"/artifacts/{aid}/", og_title=meta["title"],
-                  og_type="article", image=(f"/artifacts/{aid}/thumbnail.png", 600, 375, meta["title"]))
+                  og_type="article", image=(f"/artifacts/{aid}/thumbnail.png", 600, 375, meta["title"]), graph=graph)
 
 
 def download_page(aid: str, meta: dict, sources: dict[str, dict], src: Path = ARTIFACTS_DIR) -> str:
@@ -1146,6 +1254,59 @@ def catalog_json(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
         "sources": [{"id": sid, **plain(s), "mirror_url": f"{SITE_URL}/{s['mirror']}" if s.get("mirror") else None}
                     for sid, s in sources.items()],
     }, ensure_ascii=False, indent=1)
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence of a description, on one line (the whole text when it has only one)."""
+    text = " ".join(str(text).split())
+    match = re.match(r"(.+?[.!?])\s+[A-ZÀ-Ý]", text)
+    return match.group(1) if match else text
+
+
+def llms_txt(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
+    """/llms.txt (https://llmstxt.org): what the site is, its connector, and every dashboard and source of the build,
+    in Markdown. Not an HTML page: it is not in the sitemap."""
+    order = sorted(artifacts, key=lambda a: (str(artifacts[a].get("created")), a), reverse=True)
+    dashboards = "\n".join(f"- [{m['title']}]({SITE_URL}/artifacts/{a}/): {first_sentence(m['description'])}"
+                           f" ({LANGS.get(m.get('lang', 'en'), m.get('lang', 'en'))})"
+                           for a, m in ((a, artifacts[a]) for a in order))
+    catalog = "\n".join(f"- [{s['title']}]({SITE_URL}/sources/{sid}/): {s['publisher']}. Licence: {s['licence']}"
+                        f" ({s['licence_url']})" for sid, s in sources.items())
+    return f"""# {SITE_NAME}
+
+> A public gallery of live dashboards on open data ({SITE_URL}), and an MCP server ({MCP_URL})
+> that lets an assistant search a curated catalog of open datasets, query them with DuckDB and propose a dashboard to
+> the gallery. Every dashboard and source states its publisher, licence and attribution. Published by Unytics
+> ({UNYTICS_URL}).
+
+The dashboards are computed in the reader's browser from the open data files (or small Parquet mirrors of them). Each
+proposal is a pull request on {REPO_URL}, reviewed by a person before it is published.
+
+## Connector (MCP)
+
+- [MCP server]({MCP_URL}): remote MCP server, no account and no key; its tools: search_sources, query,
+  bi_components_reference, run_queries, save_artifact
+- [Use in Claude]({SITE_URL}/use-in-claude/): step-by-step guide: add the connector, ask about open data, propose a dashboard
+
+## About
+
+- [Vision]({SITE_URL}/vision/): why the gallery exists, and the path from a conversation to a published dashboard
+- [How it works]({SITE_URL}/how-it-works/): computed in the browser, one HTML file per dashboard, the sandbox, the sources
+
+## Dashboards
+
+{dashboards}
+
+## Sources
+
+{catalog}
+
+## Optional
+
+- [catalog.json]({SITE_URL}/catalog.json): every dashboard and source of this list, as JSON
+- [Sitemap]({SITE_URL}/sitemap.xml): every page of the site
+- [Repository]({REPO_URL}): the dashboards, the sources, the build of the site and the MCP server (MIT licence)
+"""
 
 
 def host_js() -> str:
@@ -1196,8 +1357,9 @@ def build(out: Path, src: Path = ARTIFACTS_DIR) -> None:
     write(out / "use-in-claude" / "index.html", use_in_claude(artifacts, sources, csp))
     write(out / "404.html", layout("Not found: Open Data Analytics",
                                    '<h1>Not found</h1><p class="lede">This page does not exist. '
-                                   'Back to the <a href="/">gallery</a>.</p>', csp=csp))
+                                   'Back to the <a href="/">gallery</a>.</p>', csp=csp, canonical=False))
     write(out / "catalog.json", catalog_json(artifacts, sources))
+    write(out / "llms.txt", llms_txt(artifacts, sources))
     write(out / "sitemap.xml", sitemap_xml(out, src, artifacts))  # last: from the pages written above
     print(f"built {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: "
           f"{len(artifacts)} artifacts, {len(sources)} sources")

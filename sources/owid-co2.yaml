@@ -13,6 +13,7 @@ licence: CC BY 4.0
 licence_url: https://creativecommons.org/licenses/by/4.0/
 attribution: "Our World in Data, CO₂ and Greenhouse Gas Emissions (Global Carbon Project), CC BY 4.0"
 update_frequency: yearly
+spatial_coverage: World
 tags: [climate, co2, world]
 columns:
   - {name: country, type: VARCHAR, description: "Country or region (World, continents and income groups too)"}
