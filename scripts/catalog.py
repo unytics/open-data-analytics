@@ -23,6 +23,10 @@ BI_COMPONENTS_SCRIPT = BI_COMPONENTS_BASE + "bi-components.js"
 BI_COMPONENTS_HOST = BI_COMPONENTS_BASE + "bi-components-host.js"
 
 SITE_URL = "https://opendata.unytics.io"
+# Where the Parquet mirrors (data/<id>.parquet) are published: the site itself for now. Every absolute address of a
+# mirror (structured data, catalog.json, source pages, downloadable pages) comes from mirror_public_url, so moving the
+# mirrors elsewhere (an R2 bucket) is a change of this line only.
+MIRROR_BASE_URL = SITE_URL + "/data"
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -49,6 +53,11 @@ def load_artifacts(root: Path = ARTIFACTS_DIR) -> dict[str, dict]:
 def mirror_url_from_artifact(source_id: str) -> str:
     """How an artifact (artifacts/<id>/dashboard.html, shown at /artifacts/<id>/) addresses the mirror of a source."""
     return f"../../data/{source_id}.parquet"
+
+
+def mirror_public_url(source: dict) -> str | None:
+    """The absolute address of the mirror of a source (None without one)."""
+    return f"{MIRROR_BASE_URL}/{Path(source['mirror']).name}" if source.get("mirror") else None
 
 
 def browser_urls(source_id: str, source: dict) -> dict[str, str]:

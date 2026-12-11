@@ -57,6 +57,8 @@ from catalog import (  # noqa: E402
     SITE_URL,
     host_of,
     load_artifacts,
+    MIRROR_BASE_URL,
+    mirror_public_url,
     mirror_url_from_artifact,
     load_sources,
 )
@@ -547,14 +549,16 @@ def dataset(sid: str, s: dict) -> dict:
     mirror of the site. Coverage only when sources/<id>.yaml states it."""
     url = f"{SITE_URL}/sources/{sid}/"
     publisher = {"@type": "Organization", "name": s["publisher"]}
+    # The download of the publisher first, then the mirror (its address from MIRROR_BASE_URL)
     files = [{"@type": "DataDownload", "contentUrl": s["original_url"],
               "encodingFormat": MEDIA_TYPES.get(s["format"], s["format"])}]
     if s.get("mirror"):
-        files.append({"@type": "DataDownload", "contentUrl": f"{SITE_URL}/{s['mirror']}",
+        files.append({"@type": "DataDownload", "contentUrl": mirror_public_url(s),
                       "encodingFormat": MEDIA_TYPES["parquet"], "description": "Parquet mirror of Open Data Analytics"})
     data = {
         "@type": "Dataset", "@id": url + "#dataset", "name": s["title"], "description": s["description"], "url": url,
-        "isBasedOn": s["homepage"], "license": s["licence_url"], "creditText": s["attribution"],
+        # sameAs: the page of the dataset at its publisher (homepage of sources/<id>.yaml)
+        "sameAs": s["homepage"], "isBasedOn": s["homepage"], "license": s["licence_url"], "creditText": s["attribution"],
         "isAccessibleForFree": True, "creator": publisher, "publisher": publisher,
         "keywords": s.get("tags", []), "distribution": files,
         "variableMeasured": [{"@type": "PropertyValue", "name": str(c["name"]), "description": str(c["description"])}
@@ -1083,7 +1087,7 @@ def source_page(sid: str, s: dict, artifacts: dict[str, dict], sources: dict[str
                    f'<td data-l="">{E(str(c["description"]))}</td></tr>' for c in s.get("columns", []))
     mirror = ""
     if s.get("mirror"):
-        mirror = (f'<dt>Mirror</dt><dd><a href="/{E(s["mirror"])}">{E(s["mirror"])}</a> '
+        mirror = (f'<dt>Mirror</dt><dd><a href="{E(mirror_public_url(s))}">{E(s["mirror"])}</a> '
                   f'(Parquet, refreshed {E(str(s.get("mirror_refreshed", "")))})</dd>')
     covered = [str(s[k]).replace("/..", " onwards") for k in ("temporal_coverage", "spatial_coverage") if s.get(k)]
     coverage = f"<dt>Coverage</dt><dd>{E(', '.join(covered))}</dd>\n" if covered else ""
@@ -1252,7 +1256,7 @@ def download_page(aid: str, meta: dict, sources: dict[str, dict], src: Path = AR
     lang = meta.get("lang", "en")
     t = labels(lang)
     fragment = (src / aid / "dashboard.html").read_text(encoding="utf-8")
-    fragment = fragment.replace('"../../data/', f'"{SITE_URL}/data/')
+    fragment = fragment.replace('"../../data/', f'"{MIRROR_BASE_URL}/')
     credits = "; ".join(f'{E(sources[sid]["attribution"])} (<a href="{E(sources[sid]["licence_url"])}">{E(sources[sid]["licence"])}</a>)'
                         for sid in meta.get("sources", []))
     return f"""<!DOCTYPE html>
@@ -1281,7 +1285,7 @@ def catalog_json(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
         "artifacts": [{**plain(m), "url": f"{SITE_URL}/artifacts/{a}/",
                        "dashboard_url": f"{SITE_URL}/artifacts/{a}/dashboard.html",
                        "download_url": f"{SITE_URL}/artifacts/{a}/{a}.html"} for a, m in artifacts.items()],
-        "sources": [{"id": sid, **plain(s), "mirror_url": f"{SITE_URL}/{s['mirror']}" if s.get("mirror") else None}
+        "sources": [{"id": sid, **plain(s), "mirror_url": mirror_public_url(s)}
                     for sid, s in sources.items()],
     }, ensure_ascii=False, indent=1)
 

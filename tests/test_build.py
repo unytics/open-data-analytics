@@ -339,11 +339,15 @@ def test_structured_data_of_the_pages(tmp_path):
         assert ds["license"] == s["licence_url"] and ds["license"].startswith("https://")
         assert ds["creator"] == {"@type": "Organization", "name": s["publisher"]} and ds["isAccessibleForFree"] is True
         assert ds["isBasedOn"] == s["homepage"]
+        # sameAs: the page of the dataset at its publisher, an absolute https address
+        assert ds["sameAs"] == s["homepage"] and ds["sameAs"].startswith("https://") and ds["sameAs"] != ds["url"]
         files = ds["distribution"]
+        # The download of the publisher first, the mirror second
+        assert len(files) == (2 if s.get("mirror") else 1)
         assert files[0] == {"@type": "DataDownload", "contentUrl": s["original_url"],
                             "encodingFormat": build_site.MEDIA_TYPES[s["format"]]}
         if s.get("mirror"):
-            assert files[1]["contentUrl"] == f"{build_site.SITE_URL}/{s['mirror']}"
+            assert files[1]["contentUrl"] == f"{build_site.MIRROR_BASE_URL}/{sid}.parquet" == build_site.mirror_public_url(s)
             assert files[1]["encodingFormat"] == "application/vnd.apache.parquet"
         assert all(f["contentUrl"].startswith("https://") for f in files)
         assert [v["name"] for v in ds["variableMeasured"]] == [str(c["name"]) for c in s["columns"]]
@@ -422,3 +426,14 @@ def test_the_place_of_the_key_figures():
     sources = {**SOURCES, "owid-co2": {**SOURCES["owid-co2"], "title": "A -- title -->"}}
     comment = build_site.figures_placeholder(meta, sources, "")
     assert comment.count("--") == 2 and comment.endswith("-->") and json.loads(comment[15:-3])["sources"][0]["title"] == "A -- title -->"
+
+
+def test_dataset_mirror_follows_configuration(monkeypatch):
+    """The address of a mirror in the Dataset comes from MIRROR_BASE_URL (catalog.py), never written in full: moving
+    the mirrors (to an R2 bucket) is a change of configuration only."""
+    import catalog
+    monkeypatch.setattr(catalog, "MIRROR_BASE_URL", "https://mirrors.example.org/oda")
+    sid = next(sid for sid, s in SOURCES.items() if s.get("mirror"))
+    files = build_site.dataset(sid, SOURCES[sid])["distribution"]
+    assert files[0]["contentUrl"] == SOURCES[sid]["original_url"]
+    assert files[1]["contentUrl"] == f"https://mirrors.example.org/oda/{sid}.parquet"
