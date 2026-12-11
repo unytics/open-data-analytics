@@ -1,0 +1,49 @@
+<style>.note{color:color-mix(in srgb,CanvasText 65%,transparent);font-size:0.9em}</style>
+<source-table name="noaa_cpc_oni" url="https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt" format="csv"></source-table>
+<source-table name="noaa_cpc_roni" url="https://www.cpc.ncep.noaa.gov/data/indices/RONI.ascii.txt" format="csv"></source-table>
+<h1>The 2026 El Niño already beats every peak since 1950 on NOAA's traditional index, but on NOAA's official relative index it ranks fourth so far</h1>
+<p>NOAA measures El Niño with two three-month indices of sea-surface temperature in the central Pacific (Niño 3.4 region). The traditional Oceanic Niño Index (ONI) compares that water with its own past. The Relative Oceanic Niño Index (RONI), which NOAA now uses for official monitoring, compares it with the rest of the tropics at the same time. As the whole tropical ocean warms, the two disagree on how exceptional the 2026 event is. Figures below are read live from NOAA Climate Prediction Center files, 1950 to the latest season published (September–November 2026 when this page was written).</p>
+
+<source-view name="enso">select o.season, o.year, make_date(o.year, (case o.season when 'DJF' then 1 when 'JFM' then 2 when 'FMA' then 3 when 'MAM' then 4 when 'AMJ' then 5 when 'MJJ' then 6 when 'JJA' then 7 when 'JAS' then 8 when 'ASO' then 9 when 'SON' then 10 when 'OND' then 11 when 'NDJ' then 12 end), 1) as date, (o.year // 10 * 10)::varchar || 's' as decade, o.anom as oni, r.anom as roni, round(o.anom - r.anom, 2) as gap from noaa_cpc_oni o join noaa_cpc_roni r on o.season = r.season and o.year = r.year</source-view>
+
+<source-view name="latest">select o.season || ' ' || o.year as latest_season, o.anom as oni, r.anom as roni from noaa_cpc_oni o join noaa_cpc_roni r on o.season = r.season and o.year = r.year order by o.year desc, (case o.season when 'DJF' then 1 when 'JFM' then 2 when 'FMA' then 3 when 'MAM' then 4 when 'AMJ' then 5 when 'MJJ' then 6 when 'JJA' then 7 when 'JAS' then 8 when 'ASO' then 9 when 'SON' then 10 when 'OND' then 11 when 'NDJ' then 12 end) desc limit 1</source-view>
+
+<source-view name="episodes">with s as (select o.year, make_date(o.year, (case o.season when 'DJF' then 1 when 'JFM' then 2 when 'FMA' then 3 when 'MAM' then 4 when 'AMJ' then 5 when 'MJJ' then 6 when 'JJA' then 7 when 'JAS' then 8 when 'ASO' then 9 when 'SON' then 10 when 'OND' then 11 when 'NDJ' then 12 end), 1) as date, o.anom as oni, r.anom as roni from noaa_cpc_oni o join noaa_cpc_roni r on o.season = r.season and o.year = r.year), g as (select *, row_number() over (order by date) - row_number() over (partition by roni >= 0.5 order by date) as grp from s), e as (select min(date) as start_date, max(date) as end_date, count(*) as seasons, max(roni) as peak_roni, max(oni) as peak_oni from g where roni >= 0.5 group by grp having count(*) >= 5) select case when end_date = (select max(date) from s) then strftime(start_date, '%Y') || ' (ongoing)' when year(start_date) = year(end_date) then strftime(start_date, '%Y') else strftime(start_date, '%Y') || '–' || strftime(end_date, '%y') end as episode, start_date, seasons, peak_roni, peak_oni from e</source-view>
+
+<source-view name="onset">select case o.year when 2026 then '2026' when 2015 then '2015' when 1997 then '1997' when 1982 then '1982' end as onset_year, case o.season when 'DJF' then '01 DJF' when 'JFM' then '02 JFM' when 'FMA' then '03 FMA' when 'MAM' then '04 MAM' when 'AMJ' then '05 AMJ' when 'MJJ' then '06 MJJ' when 'JJA' then '07 JJA' when 'JAS' then '08 JAS' when 'ASO' then '09 ASO' when 'SON' then '10 SON' when 'OND' then '11 OND' when 'NDJ' then '12 NDJ' end as season_of_year, r.anom as roni from noaa_cpc_oni o join noaa_cpc_roni r on o.season = r.season and o.year = r.year where o.year in (1982, 1997, 2015, 2026)</source-view>
+
+<bi-row>
+  <score-card title="ONI, latest season (°C)" table="latest" measure="max(oni)" format="dec"></score-card>
+  <score-card title="Highest ONI, 1950–2025 (°C, 2015–16)" table="enso" measure="max(case when year &lt; 2026 then oni end)" format="dec"></score-card>
+  <score-card title="RONI, latest season (°C)" table="latest" measure="max(roni)" format="dec"></score-card>
+  <score-card title="Highest RONI, 1950–2025 (°C, 1982–83)" table="enso" measure="max(case when year &lt; 2026 then roni end)" format="dec"></score-card>
+  <score-card title="RONI rise, Dec–Feb to Sep–Nov 2026 (°C)" table="enso" measure="max(case when year = 2026 and season = 'SON' then roni end) - max(case when year = 2026 and season = 'DJF' then roni end)" format="dec"></score-card>
+</bi-row>
+<data-table title="Latest season in the files" table="latest" by="latest_season" measure="max(oni) as ONI, max(roni) as RONI" format="dec"></data-table>
+
+<section>
+<h2>For decades the two indices tracked each other; in 2026 the traditional ONI is above every past peak while RONI is not</h2>
+<line-chart title="ONI and RONI, three-month seasons, 1950–2026 (°C anomaly)" table="enso" by="date" measure="max(oni) as ONI, max(roni) as RONI" format="dec" reference="0.5:El Niño threshold, 2:Very strong" height="340px"></line-chart>
+<p class="note">Each point is a three-month season, dated by its middle month (Sep–Nov is plotted in October). NOAA calls an El Niño "very strong" from +2.0 °C and its December outlook gave a 25% chance that RONI reaches the historic +2.5 °C level in Nov–Jan.</p>
+</section>
+
+<section>
+<h2>Ranked by RONI, the official index, the 2026 event is fourth so far behind 1982–83, 1997–98 and 2015–16</h2>
+<bar-chart title="Peak of each El Niño episode since 1950 (°C)" table="episodes" by="episode" measure="max(peak_roni) as RONI, max(peak_oni) as ONI" format="dec" sort-by="RONI desc" limit="10" horizontal height="380px"></bar-chart>
+<data-table table="episodes" by="episode" measure="max(peak_roni) as RONI, max(peak_oni) as ONI, max(seasons) as Seasons" format="RONI:dec:bar, ONI:dec, Seasons:int" sort-by="RONI desc" max-height="320px" download="csv"></data-table>
+<p class="note">Episodes follow NOAA's rule applied to RONI: at least five overlapping three-month seasons at or above +0.5 °C. NOAA applies it to values rounded to one decimal, so the start and end of a few weak episodes may differ by a season from NOAA's own table. The 2026 episode is still under way: its peak may rise.</p>
+</section>
+
+<section>
+<h2>RONI climbed more than 3 °C between Dec–Feb and Sep–Nov 2026, the largest rise over those months in any year since 1950</h2>
+<line-chart title="RONI through the onset year of the four strongest events (°C)" table="onset" by="season_of_year" breakdown-by="onset_year" measure="max(roni)" format="dec" height="320px"></line-chart>
+<p class="note">Seasons of the calendar year in which each event began, from Dec–Feb (01) to Nov–Jan (12). The 2026 event started from La Niña conditions (−0.91 °C in Dec–Feb), which explains much of the record rise.</p>
+</section>
+
+<section>
+<h2>The gap between the two indices has opened since the 2010s, as the whole tropical ocean warms</h2>
+<bar-chart title="Average gap ONI minus RONI, by decade (°C)" table="enso" by="decade" measure="avg(gap) as Gap" format="dec" height="280px"></bar-chart>
+<p class="note">RONI subtracts the average anomaly of the whole tropical band (20°S–20°N) from the Niño 3.4 anomaly. A positive gap means the tropics as a whole were warmer than usual, which inflates the traditional ONI. The 2020s are a partial decade (2020 to the latest season).</p>
+</section>
+
+<p class="note">Source: NOAA Climate Prediction Center, Oceanic Niño Index (oni.ascii.txt) and Relative Oceanic Niño Index (RONI.ascii.txt), both computed from ERSST sea-surface temperatures; U.S. Government work, public domain. Values are revised when NOAA updates its base periods or its sea-surface temperature analysis. Analysis: Open Data Analytics.</p>
