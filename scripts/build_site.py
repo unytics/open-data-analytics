@@ -398,9 +398,14 @@ def site_css() -> str:
     return BASE_CSS + HOME_CSS
 
 
-# The address of the style sheet carries a hash of its content: the edge keeps /assets/site.css for hours, and a new
-# page must not be shown with the old styles.
-CSS_HREF = "/assets/site.css?v=" + hashlib.sha256(site_css().encode()).hexdigest()[:10]
+def versioned(path: str, content: str) -> str:
+    """The address of an asset with a hash of its content (?v=<hash>): browsers keep the assets for hours, and a new
+    page must not run with the old styles or scripts. The purge of the deployment skips these (scripts/deploy_manifest.py:
+    a new content is a new address)."""
+    return f"{path}?v={hashlib.sha256(content.encode()).hexdigest()[:10]}"
+
+
+CSS_HREF = versioned("/assets/site.css", site_css())
 
 
 # --- Pages ----------------------------------------------------------------------------------------------------
@@ -469,8 +474,8 @@ def layout(title: str, body: str, *, csp: str, after: str = "", description: str
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{E(title)}</title>
-{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="/assets/theme.js"></script>
-<script type="module" src="/assets/host.js"></script>
+{desc}{social}{ANALYTICS if os.environ.get("ODA_ANALYTICS") == "1" else ""}<script src="{THEME_SRC}"></script>
+<script type="module" src="{HOST_SRC}"></script>
 <link rel="stylesheet" href="{CSS_HREF}">
 </head>
 <body>
@@ -948,6 +953,10 @@ def catalog_json(artifacts: dict[str, dict], sources: dict[str, dict]) -> str:
 
 def host_js() -> str:
     return (ROOT / "scripts" / "host.js").read_text(encoding="utf-8").replace("__BI_COMPONENTS_HOST__", BI_COMPONENTS_HOST)
+
+
+THEME_SRC = versioned("/assets/theme.js", THEME_JS)
+HOST_SRC = versioned("/assets/host.js", host_js())
 
 
 def write(path: Path, text: str) -> None:
