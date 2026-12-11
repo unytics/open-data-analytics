@@ -107,8 +107,8 @@ Then:
 ## 3. Security review (any failure here: decline, never merge)
 
 1. **Scope**: `outside_scope` must be empty. Allowed: `artifacts/<id>/dashboard.html`, `meta.yaml`, `thumbnail.png`
-   (added or modified), new `sources/<id>.yaml`, and `data/<id>.parquet` only from a mirror commit of this skill
-   (message starting `Add the mirror of `). Not allowed: any other path (`.github/`, `scripts/`, `mcp/`, `static/`,
+   (added or modified), new `sources/<id>.yaml`, and `data/<id>.parquet` only from a mirror commit (this skill's,
+   message starting `Add the mirror of `, or the maintainer's, `Mirror of` / `Mirrors of`). Not allowed: any other path (`.github/`, `scripts/`, `mcp/`, `static/`,
    `tests/`, `.claude/`, `CLAUDE.md`, package files...), a removed or renamed file, a change to an existing source
    (`sources.<id>.new` false) unless `only_mirror_keys_changed` from our own mirror commit. `files_truncated` true
    (100 files or more): decline. Read the diff itself too: `git -C "$WORK/pr-$N" diff origin/main...HEAD`.
@@ -220,7 +220,7 @@ needed, the owner adds the mirror), and the licence allows redistribution.
      python3 -I "$SKILL/wait.py" ci $N --minutes $CI_WAIT_MINUTES
      ```
 
-     The message must start with `Add the mirror of ` (`pr_facts.py` accepts `data/` files from these commits only).
+     The message must start with `Add the mirror of ` (`pr_facts.py` accepts `data/` files from mirror commits only).
      Then run `pr_facts.py` again and look at the new thumbnail (step 2): it is now rendered from the mirror.
 
 ## 6. Decision

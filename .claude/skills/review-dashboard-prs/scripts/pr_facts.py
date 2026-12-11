@@ -31,7 +31,7 @@ MARKER_REVIEW = re.compile(r"<!-- oda-review sha=([0-9a-f]{7,40}) verdict=([a-z-
 ARTIFACT_FILE = re.compile(r"^artifacts/([a-z0-9]+(?:-[a-z0-9]+)*)/(dashboard\.html|meta\.yaml|thumbnail\.png)$")
 SOURCE_FILE = re.compile(r"^sources/([a-z0-9]+(?:-[a-z0-9]+)*)\.yaml$")
 MIRROR_FILE = re.compile(r"^data/([a-z0-9]+(?:-[a-z0-9]+)*)\.parquet$")
-MIRROR_COMMIT = "Add the mirror of "  # first words of the commit of a mirror added by this skill
+MIRROR_COMMIT = re.compile(r"^(Add the mirror of |Mirrors? of )")  # a mirror commit of this skill or of the maintainer
 MIRROR_KEYS = {"mirror", "mirror_sql", "mirror_refreshed", "size", "notes"}  # what the mirror commit may change
 
 # Licences whose terms allow a copy to be redistributed with attribution (a mirror). Anything else: read the licence.
@@ -203,7 +203,7 @@ def classify(path: str, status: str, in_main: bool, mirror_paths: set[str]) -> s
     if SOURCE_FILE.match(path):
         return "new source" if not in_main else "existing source changed"
     if MIRROR_FILE.match(path):
-        return "mirror (commit of this skill)" if path in mirror_paths else "outside: data/ not written by this skill"
+        return "mirror (mirror commit)" if path in mirror_paths else "outside: data/ not written by this skill"
     return "outside"
 
 
@@ -232,14 +232,16 @@ def main(argv: list[str]) -> int:
     files = gh(f"repos/{repo}/pulls/{n}/files?per_page=100")
     commits = gh(f"repos/{repo}/pulls/{n}/commits?per_page=100")
 
-    # data/ files are allowed only from the mirror commits of this skill
+    # data/ files are allowed only from mirror commits (this skill, or the maintainer)
     mirror_paths: set[str] = set()
     other_data: set[str] = set()
     for c in commits:
+        if len(c.get("parents") or []) > 1:
+            continue  # a merge of main into the branch: its files are main's, and the diff of the PR excludes them
         detail = gh(f"repos/{repo}/commits/{c['sha']}")
         for f in detail.get("files") or []:
             if f["filename"].startswith("data/"):
-                (mirror_paths if c["commit"]["message"].startswith(MIRROR_COMMIT) else other_data).add(f["filename"])
+                (mirror_paths if MIRROR_COMMIT.match(c["commit"]["message"]) else other_data).add(f["filename"])
     mirror_paths -= other_data
 
     changed = []
