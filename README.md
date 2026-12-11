@@ -325,13 +325,13 @@ manual step on Google Cloud, Cloudflare or GitHub.
 
 - **Google Cloud** (project unytics, europe-west1): the Cloud Run service `opendata-mcp` (its limits and its public
   access), its runtime account `opendata-mcp` (whose only role is reading the secret below), the Artifact Registry
-  repository `opendata`, the secret `opendata-github-token` in Secret Manager (the GitHub token of `save_artifact`;
+  repository `opendata`, the secret `opendata-mcp-github-token` in Secret Manager (the GitHub token of `save_artifact`;
   its value is set in Secret Manager, never in GitHub), and the deployment account `opendata-deployer`, which the
   workflows of this repository impersonate through Workload Identity Federation (no key).
 - **Cloudflare**: the DNS record of opendata.unytics.io (proxied, SSL full), the Worker `opendata-mcp-router` and its
   route `opendata.unytics.io/mcp*`. Its source is `cloudflare/worker.js` of this repository at the commit pinned in
   unytics/terraform: to publish a change of the Worker, change that pinned commit there. No Cloudflare token here.
-- **GitHub**: the four secrets `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_SERVICE_ACCOUNT`,
+- **GitHub**: the four secrets `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_DEPLOYER_SERVICE_ACCOUNT`,
   `GCP_WORKLOAD_IDENTITY_PROVIDER`, the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
   and status check **`ci`** required, no force push, no deletion) and GitHub Pages (custom domain).
 
@@ -342,7 +342,7 @@ What this repository deploys:
   `mcp/Dockerfile`, pushes it to Artifact Registry (`europe-west1-docker.pkg.dev/<project>/opendata/opendata-mcp`),
   deploys a new revision of the Cloud Run service `opendata-mcp` as `opendata-mcp` (0 to 2 instances, 2 CPU,
   4 GiB: DuckDB 1 GB plus the download cache, which Cloud Run keeps in memory; 300 s timeout;
-  `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-github-token`), then
+  `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-mcp-github-token`), then
   runs a smoke test (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query). It fails at its
   first step, with the names of the missing secrets, when the `GCP_*` secrets are not set. It never runs on a pull
   request: `ci` does not depend on it.
@@ -354,7 +354,7 @@ the service, the route, the version of the Worker) is a pull request there. What
 
 1. **GitHub token of `save_artifact`**: a fine-grained personal access token on `unytics/open-data-analytics` only,
    with Contents: read and write, and Pull requests: read and write, stored as a new version of the secret
-   `opendata-github-token` (Secret Manager, project unytics), then a deployment (**Actions → deploy-mcp → Run
+   `opendata-mcp-github-token` (Secret Manager, project unytics), then a deployment (**Actions → deploy-mcp → Run
    workflow**) so that the service reads it. There is no `OPENDATA_GITHUB_TOKEN` secret in GitHub any more.
 2. **Claude**: add the connector (see [Add the connector in Claude](#add-the-connector-in-claude)) and try a
    question, a dashboard, then a `save_artifact` (a pull request appears, labelled `artifact`).
