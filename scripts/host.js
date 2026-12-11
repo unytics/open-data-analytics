@@ -151,6 +151,47 @@ function render() {
   if (document.querySelector('.card')) warm();
 }
 
+// --- Filters of the gallery and the address of the connector --------------------------------------------------
+
+// Topic and language buttons ([data-oda-filter], one choice per group, "" for all) hide the cards that do not match;
+// nothing is fetched. Delegated on the document: the buttons come and go with the navigation without reload.
+function applyFilters() {
+  const chosen = {};
+  for (const button of document.querySelectorAll('[data-oda-filter][aria-pressed="true"]')) chosen[button.dataset.odaFilter] = button.dataset.value;
+  let shownCards = 0;
+  for (const card of document.querySelectorAll('[data-oda-cards] .card')) {
+    const ok = (!chosen.topic || (card.dataset.topics || '').split(' ').includes(chosen.topic))
+      && (!chosen.lang || card.dataset.lang === chosen.lang);
+    card.hidden = !ok;
+    if (ok) shownCards += 1;
+  }
+  const count = document.querySelector('[data-oda-count]');
+  if (count) count.textContent = `${shownCards} dashboard${shownCards === 1 ? '' : 's'}`;
+  const empty = document.querySelector('[data-oda-empty]');
+  if (empty) empty.hidden = shownCards > 0;
+}
+
+document.addEventListener('click', async (event) => {
+  const filter = event.target.closest?.('[data-oda-filter]');
+  if (filter) {
+    for (const button of document.querySelectorAll(`[data-oda-filter="${filter.dataset.odaFilter}"]`)) {
+      button.setAttribute('aria-pressed', button === filter ? 'true' : 'false');
+    }
+    applyFilters();
+    return;
+  }
+  const copy = event.target.closest?.('[data-oda-copy]');
+  if (copy) {
+    const input = document.getElementById(copy.dataset.odaCopy);
+    if (!input) return;
+    input.select();
+    let done = false;
+    try { await navigator.clipboard.writeText(input.value); done = true; } catch { done = document.execCommand?.('copy') || false; }
+    copy.textContent = done ? 'Copied' : 'Select and copy';
+    setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+  }
+});
+
 // --- Navigation without reload -----------------------------------------------------------------------------------
 
 function internal(link) {

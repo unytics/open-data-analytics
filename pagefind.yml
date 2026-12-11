@@ -1,0 +1,3 @@
+# Pagefind (npx pagefind --site _site): one index for the whole gallery, English and French pages together, so that
+# a search from any page finds the dashboards of both languages (by default Pagefind builds one index per language).
+force_language: en

@@ -1,5 +1,5 @@
-// Smoke test of the built site (_site/, after pagefind): the gallery, the search, the source pages, the navigation
-// without reload of the Host, and the light/dark switch.
+// Smoke test of the built site (_site/, after pagefind): the gallery, its filters, the search, the source pages, the
+// navigation without reload of the Host, the width on a phone, and the light/dark switch.
 //
 //   node scripts/check_site.mjs [--site _site] [--screenshots dir]
 //
@@ -90,6 +90,24 @@ if (!filters.some(f => /source/i.test(f))) problems.push(`no "source" filter in 
 if (SHOTS) await page.screenshot({ path: join(SHOTS, 'search.png'), fullPage: false });
 console.log(`search "CO2": ${results.length} results (${results.slice(0, 4).join(' | ')}); filters: ${filters.join(', ')}`);
 
+// Filters of the gallery: a language, then a topic, then all again (no request: host.js hides the other cards)
+const visible = () => page.$$eval('[data-oda-cards] .card', (els) => els.filter((e) => !e.hidden && e.offsetParent).length);
+const french = cards.filter((c) => c.lang === 'fr').length;
+await page.click('[data-oda-filter="lang"][data-value="fr"]').catch(() => problems.push('no language filter on the gallery'));
+if ((await visible()) !== french) problems.push(`language filter "fr": ${await visible()} cards shown for ${french} French dashboards`);
+const topic = await page.$eval('[data-oda-filter="topic"]:not([data-value=""])', (b) => b.dataset.value).catch(() => null);
+if (!topic) problems.push('no topic filter on the gallery');
+else {
+  await page.click('[data-oda-filter="lang"][data-value=""]');
+  await page.click(`[data-oda-filter="topic"][data-value="${topic}"]`);
+  const expected = await page.$$eval('[data-oda-cards] .card', (els, t) => els.filter((e) => e.dataset.topics.split(' ').includes(t)).length, topic);
+  if ((await visible()) !== expected || !expected) problems.push(`topic filter "${topic}": ${await visible()} cards shown, ${expected} expected`);
+  const count = await page.$eval('[data-oda-count]', (e) => e.textContent);
+  if (!count.startsWith(String(expected))) problems.push(`topic filter "${topic}": the count says "${count}"`);
+  await page.click('[data-oda-filter="topic"][data-value=""]');
+}
+if ((await visible()) !== cards.length) problems.push(`back to all filters: ${await visible()} cards shown for ${cards.length}`);
+
 // Navigation without reload: two artifacts of the same language, one after the other, and back to the gallery. The
 // page is never reloaded, DuckDB-WASM is downloaded once, and the second artifact is shown in the same frame.
 const byLang = {};
@@ -143,6 +161,15 @@ if (SHOTS && sourceDirs.length) {
   await page.goto(`${base}/sources/${sourceDirs[0]}/`, { waitUntil: 'networkidle' });
   await page.screenshot({ path: join(SHOTS, 'source.png'), fullPage: true });
 }
+
+// On a phone (390 px), no page scrolls sideways
+const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+for (const path of ['/', '/sources/', ...sourceDirs.slice(0, 1).map((sid) => `/sources/${sid}/`)]) {
+  await phone.goto(base + path, { waitUntil: 'load' });
+  const width = await phone.evaluate(() => document.documentElement.scrollWidth);
+  if (width > 390) problems.push(`${path} scrolls sideways on a phone: ${width} px wide for 390`);
+}
+await phone.context().close();
 
 // Light by default whatever the browser prefers, dark after the switch, and the choice kept from page to page
 const themed = await open({ colorScheme: 'dark' });
