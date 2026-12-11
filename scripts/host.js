@@ -270,7 +270,7 @@ new MutationObserver(() => dashboard?.setState({ theme: { mode: theme() } }))
 const TURNSTILE_JS = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 const VOTES_KEY = 'oda-votes';
 const RECENT_KEY = 'oda-vote-counts';  // the counts this browser's votes were answered with, with their time
-const RECENT_MS = 3 * 60 * 1000;       // longer than the cache of /api/counts (60 s at the edge, 30 s on the server)
+const RECENT_MS = 3 * 60 * 1000;       // a safety net: /api/counts is never cached at the edge, a few seconds per server instance
 const TOKEN_TTL_MS = 270 * 1000;       // a token of Turnstile is valid 300 s: a margin for the POST
 const siteKey = () => document.querySelector('meta[name="oda-turnstile"]')?.content || '';
 let counts = null;
