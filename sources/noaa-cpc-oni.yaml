@@ -21,16 +21,14 @@ format: csv
 homepage: https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/ensostuff/ONI_v5.php
 licence: Public domain (U.S. Government work)
 licence_url: https://www.weather.gov/disclaimer
-notes: 'format is set to csv because the schema has no text option, but the original is a whitespace-aligned text
-  file (header ''SEAS  YR   TOTAL   ANOM''), not a real CSV: DuckDB''s sniffer reads it as one column. A mirror
-  is needed, as parquet with the columns above, built with: select a[1] as season, a[2]::int as year, a[3]::double
-  as total, a[4]::double as anom from (select regexp_split_to_array(trim(line), ''\s+'') as a from read_csv(''https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt'',
-  delim=''\t'', header=true, columns={''line'':''VARCHAR''})). Coverage checked on 2026-12-11: DJF 1950 to SON 2026,
+notes: 'format is csv because the schema has no text option, but the original is a whitespace-aligned text
+  file (header ''SEAS  YR   TOTAL   ANOM''), not a real CSV,
+  served without CORS: pages read the Parquet mirror. Coverage checked on 2026-12-11: DJF 1950 to SON 2026,
   922 rows, no missing values. Past values change when NOAA updates base periods or ERSST versions (the 2015-16
   peak reads 2.59 here). NOAA now uses RONI (noaa-cpc-roni) for official ENSO monitoring.'
 original_url: https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt
 publisher: NOAA Climate Prediction Center (National Weather Service)
-size: about 22 KB (922 rows on 2026-12-11)
+size: about 22 KB of text (922 rows on 2026-12-11); mirror 6 KB
 tags:
 - climate
 - ocean
@@ -39,3 +37,12 @@ tags:
 - world
 title: NOAA CPC, Oceanic Niño Index (ONI), 1950 to date
 update_frequency: monthly
+mirror: data/noaa-cpc-oni.parquet
+mirror_sql: |
+  select a[1] as season, a[2]::int as year, a[3]::double as total, a[4]::double as anom
+  from (
+    select regexp_split_to_array(trim(line), '\s+') as a
+    from read_csv('{input}', delim = '\t', header = true, columns = {'line': 'VARCHAR'})
+    where trim(line) <> ''
+  )
+mirror_refreshed: 2026-12-11
