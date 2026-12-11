@@ -1,6 +1,6 @@
 """Move the gallery and the MCP server to another exact version of BI Components, in one command.
 
-    python scripts/bump_bi_components.py 1.14.0
+    python scripts/bump_bi_components.py 1.14.1
 
 The version is written in one place, BI_COMPONENTS_VERSION in scripts/catalog.py: the build reads it for the Host of
 the site (bi-components-host.js, and the bi-components.js its sandboxed frames load) and for the downloadable page of
@@ -40,7 +40,7 @@ def published(version: str) -> list[str]:
 
 def main() -> int:
     if len(sys.argv) not in (2, 3) or not VERSION_RE.match(sys.argv[1]):
-        print("usage: python scripts/bump_bi_components.py <exact version, such as 1.14.0> [--offline]")
+        print("usage: python scripts/bump_bi_components.py <exact version, such as 1.14.1> [--offline]")
         return 2
     new = sys.argv[1]
     if "--offline" not in sys.argv:

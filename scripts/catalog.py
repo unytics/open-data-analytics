@@ -17,7 +17,7 @@ DATA_DIR = ROOT / "data"
 # sandboxed frame the bi-components.js of the same folder), the downloadable pages, and the script line the MCP server
 # (mcp/) tells models to write. Artifacts are fragments (artifacts/<id>/dashboard.html) that name no version.
 # Bump it with `python scripts/bump_bi_components.py <version>`.
-BI_COMPONENTS_VERSION = "1.14.0"
+BI_COMPONENTS_VERSION = "1.14.1"
 BI_COMPONENTS_BASE = f"https://cdn.jsdelivr.net/npm/bi-components@{BI_COMPONENTS_VERSION}/dist/"
 BI_COMPONENTS_SCRIPT = BI_COMPONENTS_BASE + "bi-components.js"
 BI_COMPONENTS_HOST = BI_COMPONENTS_BASE + "bi-components-host.js"
