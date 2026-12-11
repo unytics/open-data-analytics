@@ -206,7 +206,8 @@ strict.
    ```
 
    `render.mjs` writes `artifacts/my-dashboard/thumbnail.png`: commit it with the artifact.
-4. Open a pull request. The `ci` check must pass; a maintainer reviews and merges.
+4. Open a pull request. The `ci` check must pass; a maintainer reviews and merges (dashboard pull requests opened by
+   `save_artifact`: see below).
 
 ## Review of the dashboard pull requests
 
@@ -448,7 +449,7 @@ What this repository deploys:
 
 Readers vote for the dashboards they find useful, sort the gallery by **Popular** or **Recent**, and **report** a
 dashboard that looks wrong. The community ranks and flags; publication itself does not change: every dashboard is
-still a pull request reviewed by a person.
+still a pull request that goes through the review.
 
 ### How it works
 

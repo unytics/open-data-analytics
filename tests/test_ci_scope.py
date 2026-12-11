@@ -47,7 +47,7 @@ def test_needs_mirror_waits_for_the_maintainer_only_with_the_flag(monkeypatch, t
     assert validate.main(["--pending-mirror"]) == 0
     assert "PENDING " + NEEDS_MIRROR in capsys.readouterr().out
     assert (tmp_path / "out").read_text() == "pending_sources=s2\n"
-    assert "Waiting for the mirror by the maintainer" in (tmp_path / "summary").read_text()
+    assert "Waiting for the mirror (en attente du miroir)" in (tmp_path / "summary").read_text()
 
 
 def test_other_errors_still_fail_with_the_flag(monkeypatch, capsys):

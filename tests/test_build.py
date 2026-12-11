@@ -73,7 +73,7 @@ def test_community_controls_only_with_the_site_key(monkeypatch):
     assert home.count("data-oda-vote=") == len(ARTIFACTS) and 'data-oda-sort="popular"' in home
     assert re.search(r'<button type="button" class="vote" data-oda-vote="co2-emissions-world"[^>]* hidden', page)
     assert 'data-oda-report="co2-emissions-world" hidden' in page and "data-oda-hidden-banner hidden" in page
-    assert "reviewed by a person" in build_site.vision(CSP) and "data-oda-community-note hidden" in home
+    assert "usually within a day" in build_site.vision(CSP) and "data-oda-community-note hidden" in home
     # Every card says when it was created, for the Recent order of host.js
     assert all(f'data-id="{aid}" data-created="{m.get("created")}"' in home for aid, m in ARTIFACTS.items())
 

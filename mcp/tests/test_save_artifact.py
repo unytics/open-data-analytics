@@ -49,7 +49,7 @@ def test_a_pull_request_with_the_gallery_version(settings, writer):
     assert meta["sources"] == ["owid-co2"] and meta["lang"] == "en" and meta["tags"] == ["climate"]
     pr = writer.pull_requests[0]
     assert pr["base"] == "main" and pr["labels"] == ["artifact"] and not pr["merged"]
-    assert "owid-co2" in pr["body"] and "Nothing is merged automatically" in pr["body"]
+    assert "owid-co2" in pr["body"] and "An automated review checks this pull request" in pr["body"]
     # Never a merge, never main
     assert {c[0] for c in writer.calls} <= {"read_file", "branch_sha", "find_pull_request", "create_branch_with_files", "open_pull_request"}
     assert all(c[1] != "main" for c in writer.calls if c[0] == "create_branch_with_files")

@@ -169,7 +169,8 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         will be public. Checks the page against the rules of the gallery (if refused, the answer says what to fix:
         fix it and call again), adds the <source-table> elements the gallery needs, and opens a pull request on
         GitHub labelled `artifact` (and `needs-mirror` when a new source cannot be read by browsers as it is). The CI
-        then checks and renders the page, a maintainer reviews it; nothing is merged or published automatically.
+        then checks and renders the page, and an automated review (usually within a day) merges it or answers on
+        the pull request; the maintainer can still intervene.
         Updating a gallery dashboard (artifact_id) opens a new pull request. Returns the pull request URL and the
         address the page will have once merged: give both to the person."""
         try:
@@ -292,7 +293,7 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
         log.warning("save_artifact: the database is not available, version kept in memory: %s", store.last_error)
     pr = store.promote(aid, n)
     url = f"{settings.site_origin}/artifacts/{aid}/"
-    summary = (f"Pull request opened: {pr['html_url']}. Once a maintainer merges it, the dashboard will be at {url}."
+    summary = (f"Pull request opened: {pr['html_url']}. An automated review checks it, usually within a day: once merged, the dashboard will be at {url}; otherwise the review answers on the pull request."
                + (f" It needs a mirror first: {'; '.join(f'{k}: {v}' for k, v in needs_mirror.items())}." if needs_mirror else ""))
     return {"content": _text(summary), "structured_content": {
         "pull_request": pr["html_url"], "number": pr.get("number"), "branch": branch, "artifact_id": aid,
@@ -332,7 +333,7 @@ def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict,
     ]
     if needs_mirror:
         lines += ["### Needs a mirror", "",
-                  *(f"- `{sid}`: {reason}. Add `data/{sid}.parquet` with `mirror_sql` (scripts/refresh_mirrors.py) before merging; the `ci` check fails until then." for sid, reason in needs_mirror.items()), ""]
+                  *(f"- `{sid}`: {reason}. The review adds `data/{sid}.parquet` with `mirror_sql` (scripts/refresh_mirrors.py) before merging, when the licence and the size allow it." for sid, reason in needs_mirror.items()), ""]
     lines += [
         "### Review", "",
         "- [ ] The figures are right, and the title says what the data show",
@@ -340,7 +341,8 @@ def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict,
         "- [ ] `ci` green: rules of the gallery, rendering in Chromium, thumbnail (download it from the run and commit it, or let the deploy capture it)",
         "",
         f"Opened by `save_artifact` of the MCP server of the gallery ({settings.public_url}), from a conversation with Claude. "
-        "Nothing is merged automatically.",
+        "An automated review checks this pull request (security, rendering, relevance and figures, data size), usually "
+        "within a day: it merges it, or answers here with what to change. The maintainer can still intervene.",
     ]
     return "\n".join(lines)
 
