@@ -1,0 +1,28 @@
+<style>
+.note{color:color-mix(in srgb,CanvasText 65%,transparent);font-size:14px}
+p{max-width:70ch}
+</style>
+<source-table name="eco2mix_national_realtime" url="https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/eco2mix-national-tr/exports/parquet" format="parquet"></source-table>
+<h1>L'intensité carbone de l'électricité française suit de près la production des centrales à gaz</h1>
+<p>Intensité carbone de l'électricité consommée en France et production des centrales à gaz, jour par jour (heure de Paris), d'après les mesures au quart d'heure d'éCO2mix publiées par RTE. Le tableau se recalcule à chaque visite ; le jour en cours est partiel.</p>
+
+<period-filter presets="wtd:Cette semaine,7d:7 derniers jours,30d:30 derniers jours" default="wtd"></period-filter>
+
+<source-view name="mix" date-column="heure">select (date_heure at time zone 'Europe/Paris') as heure, (date_heure at time zone 'Europe/Paris')::date as jour, consommation, gaz, nucleaire, eolien, solaire, hydraulique, bioenergies, taux_co2 from eco2mix_national_realtime where consommation is not null</source-view>
+
+<bi-row>
+  <score-card title="Intensité carbone moyenne (g CO₂/kWh)" table="mix" measure="round(sum(consommation * taux_co2) / sum(consommation), 1)" format="dec" good="down" sparkline="day"></score-card>
+  <score-card title="Électricité produite au gaz (GWh)" table="mix" measure="round(sum(gaz) * 0.25 / 1000, 1)" format="dec" good="down" sparkline="day"></score-card>
+  <score-card title="Gaz rapporté à la consommation" table="mix" measure="sum(gaz) / sum(consommation)" format="pct" good="down"></score-card>
+</bi-row>
+
+<bi-row>
+  <bar-chart title="Intensité carbone par jour (g CO₂/kWh, moyenne pondérée par la consommation)" table="mix" by="jour" measure="round(sum(consommation * taux_co2) / sum(consommation), 1) as Intensité" format="dec" labels height="300px"></bar-chart>
+  <bar-chart title="Électricité produite au gaz par jour (GWh)" table="mix" by="jour" measure="round(sum(gaz) * 0.25 / 1000, 1) as Gaz" format="dec" labels colors="#e0632b" height="300px"></bar-chart>
+</bi-row>
+
+<line-chart title="Au quart d'heure : intensité carbone (g CO₂/kWh) et puissance des centrales à gaz (MW, axe de droite)" table="mix" by="heure" measure="max(taux_co2) as Intensité, max(gaz) as Gaz" format="Intensité:int, Gaz:int:right" height="320px"></line-chart>
+
+<data-table title="Détail par jour" table="mix" by="jour" measure="round(sum(consommation * taux_co2) / sum(consommation), 1) as Intensité_g_kWh, min(taux_co2) as Min_g_kWh, max(taux_co2) as Max_g_kWh, round(sum(gaz) * 0.25 / 1000, 1) as Gaz_GWh, max(gaz) as Gaz_pointe_MW, round(sum(consommation) * 0.25 / 1000, 1) as Consommation_GWh" format="Intensité_g_kWh:dec:heatmap, Gaz_GWh:dec:bar, Consommation_GWh:dec, Min_g_kWh:int, Max_g_kWh:int, Gaz_pointe_MW:int" sort-by="jour" download></data-table>
+
+<p class="note">« Gaz » désigne l'électricité produite par les centrales à gaz (énergie électrique, en GWh), pas le volume de combustible brûlé ; avec un rendement de 50 à 60 %, le gaz consommé est environ deux fois plus élevé en énergie. L'intensité carbone est celle calculée par RTE pour la production française. Source : RTE, éCO2mix national temps réel (ODRÉ), Licence Ouverte 2.0.</p>
