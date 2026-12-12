@@ -117,8 +117,9 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   to a pull request labelled `artifact`); linked from the hero and the footer.
 - **The guide to the connector** (`/use-in-claude/`, `use_in_claude` of `build_site.py`): add the connector in
   Claude (the steps, who may add it on each plan, how to turn it on in a conversation, links to the Claude Help Center
-  rather than a copy of it), two example prompts with a copy button (`GUIDE_PROMPTS`: a news or sports story put in
-  perspective with an open dataset found on the web; they name the connector and stop at the dashboard), the tools of
+  rather than a copy of it), four example prompts with a copy button (`GUIDE_PROMPTS`: a starter on `owid_co2`, a news
+  and a sports story put in perspective with an open dataset found on the web, a tour of the catalog and its
+  dashboards; they name the connector or the gallery's data and stop at the dashboard), the tools of
   the server, a copyable prompt to check the dashboard and propose it (`PROMOTE_PROMPT`), what `save_artifact` really does
   (pull request labelled `artifact`, `ci`, review, publication; no GitHub account; what is public), one line on
   ChatGPT, a short FAQ. Linked from the header ("Use in Claude"), the hero, "Use it in Claude" of the gallery, Vision
@@ -381,6 +382,9 @@ Claude can already answer many questions with web search; the connector adds com
 files of the catalog, live feeds read when asked, a dashboard that stays live in a Claude artifact, and proposals to
 the gallery. For example:
 
+- Start here: "With Open Data Analytics, how have CO₂ emissions per person changed since 1990 in the ten countries
+  that emit the most? Make a dashboard." (`search_sources`, `query` on `owid_co2`, `bi_components_reference`; the
+  artifact calls `run_queries`)
 - "Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the web for an
   open dataset from an official publisher that covers at least five years, analyse it with the Open Data Analytics
   connector, and make a dashboard that shows where this event sits in the long-run trend." (`search_sources`, then
@@ -389,6 +393,9 @@ the gallery. For example:
   from an official body or a well-maintained open project covering several seasons, analyse it with the Open Data
   Analytics connector, and make a dashboard that puts the story in perspective. Compare teams or countries rather than
   individual athletes." (the same)
+- "With Open Data Analytics, show me what datasets you have and the dashboards already built on them, pick the one you
+  find most interesting and make a dashboard of its most surprising finding." (`search_sources` lists the gallery
+  dashboards of each source)
 
 The examples stop at the dashboard: iterate on it in the conversation first, then publish it with "Check this
 dashboard against the Open Data Analytics gallery rules, tell me what you would change, then propose it to the
