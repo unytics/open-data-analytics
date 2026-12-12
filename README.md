@@ -148,7 +148,7 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   dashboard and every source with its licence; it is not in the sitemap (not a page).
 - **Footer**: © Unytics (link to unytics.io), "Made with BI Components" / "Fait avec BI Components" in the language of
   the page (link to unytics.io/bi-components), and the GitHub repository.
-- **Audience**: Plausible (`data-domain="unytics.io"`, the site of BI Components, filtered by hostname), in the
+- **Audience**: Plausible (script `pa-…js` + `plausible.init()`, the site unytics.io shared with BI Components, filtered by hostname), in the
   `<head>` of the Host pages only, never in a frame nor in a page to download. Only the deploy build writes it
   (`ODA_ANALYTICS=1` in `deploy.yml`); Plausible follows `pushState` by itself. Tests answer plausible.io empty.
 - No service worker and no Parquet conversion of live sources: measured, the gain was nil.
