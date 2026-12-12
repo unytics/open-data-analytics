@@ -96,10 +96,12 @@ def test_the_download_page_is_a_page_of_its_own():
 def test_analytics_on_the_published_site_only(tmp_path, monkeypatch):
     monkeypatch.delenv("ODA_ANALYTICS", raising=False)
     meta = ARTIFACTS["co2-emissions-world"]
-    assert "plausible.io/js/script.js" not in build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
+    assert "plausible.io/js/" not in build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
     monkeypatch.setenv("ODA_ANALYTICS", "1")
     page = build_site.artifact_page("co2-emissions-world", meta, SOURCES, CSP)
-    assert '<script defer data-domain="unytics.io" src="https://plausible.io/js/script.js"></script>' in page.split("</head>")[0]
+    head = page.split("</head>")[0]
+    assert '<script async src="https://plausible.io/js/pa-YHunZhK65WvaJpQXfwUD_.js"></script>' in head
+    assert "plausible.init()" in head and "data-domain" not in head
 
 
 def test_the_footer_of_the_site():

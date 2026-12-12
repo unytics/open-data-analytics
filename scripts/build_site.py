@@ -75,12 +75,12 @@ UNYTICS_URL = "https://unytics.io"
 JSDELIVR = "https://cdn.jsdelivr.net"
 DUCKDB_EXTENSIONS = "https://extensions.duckdb.org"
 PLAUSIBLE = "https://plausible.io"
-# Audience measurement (Plausible, the same site as bi-components: data-domain unytics.io, filtered by hostname), on
+# Audience measurement (Plausible, the same site as unytics.io and bi-components: script pa-…js, filtered by hostname), on
 # the pages of the Host only: never in the frame of an artifact nor in the page to download. Written only when the
 # build runs with ODA_ANALYTICS=1 (deploy.yml): local builds and CI send nothing. Plausible follows history.pushState
 # by itself, so each page of the navigation without reload is counted.
-ANALYTICS = """<script defer data-domain="unytics.io" src="https://plausible.io/js/script.js"></script>
-<script>window.plausible = window.plausible || function() { (window.plausible.q = window.plausible.q || []).push(arguments) }</script>
+ANALYTICS = """<script async src="https://plausible.io/js/pa-YHunZhK65WvaJpQXfwUD_.js"></script>
+<script>window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init()</script>
 """
 INTER = BI_COMPONENTS_BASE + "inter.woff2"
 # Favicons, logo and images: static/ is copied to the root of the site. favicon.svg is the mark of the header (MARK),
