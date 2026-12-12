@@ -457,6 +457,21 @@ HOME_CSS = """
 .asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px;padding:0!important;list-style:none;max-width:min(100%,900px)!important}
 .asks li{display:flex;flex-direction:column;justify-content:space-between;gap:8px;margin:0;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
 .asks p{margin:0;font-weight:550;line-height:1.4}
+/* An example prompt and its copy button (prompt_box; host.js, [data-oda-copy-prompt]): the quotes are decorative,
+   outside [data-oda-prompt], so the text copied has none */
+.prompt{position:relative}
+.prompt>p{padding-right:34px}
+.copy-prompt{position:absolute;top:-6px;right:-8px;display:inline-grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.copy-prompt::after{content:"";position:absolute;inset:-6px}
+.copy-prompt:hover{background:var(--panel);color:var(--accent)}
+.copy-prompt svg{width:16px;height:16px;pointer-events:none}
+.copy-prompt .done,.copy-prompt[data-copied] .icon{display:none}
+.copy-prompt[data-copied] .done{display:block}
+.copy-prompt[data-copied]{color:var(--accent);background:var(--tint);border-color:var(--accent)}
+.copy-prompt .tip{position:absolute;right:calc(100% + 6px);top:50%;transform:translateY(-50%);padding:3px 8px;border-radius:6px;background:var(--fill);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.4;white-space:nowrap;pointer-events:none;opacity:0}
+.copy-prompt[data-copied] .tip{opacity:1}
+.steps .prompt{margin:0 0 8px}
+.steps .prompt>p{color:var(--ink)}
 .guide-shot{margin:20px 0 24px;max-width:min(100%,760px)!important}
 .guide-shot>a{display:block;border-radius:12px}
 .guide-shot img{display:block;width:100%;height:auto;border:1px solid var(--rule);border-radius:12px;box-shadow:0 12px 32px -16px rgba(15,23,42,.3)}
@@ -849,11 +864,27 @@ def copy_box() -> str:
             f'<input id="oda-mcp-url" readonly value="{MCP_URL}"><button type="button" class="btn" data-oda-copy="oda-mcp-url">Copy</button></div>')
 
 
+# The icons of the copy button of a prompt (Lucide-like strokes): copy, then a check once copied
+COPY_ICON = ('<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+             'stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="9" y="9" width="13" height="13" rx="2"/>'
+             '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>')
+DONE_ICON = ('<svg class="done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" '
+             'stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg>')
+
+
+def prompt_box(prompt: str) -> str:
+    """An example prompt between decorative quotes, and a button that copies it without them (host.js,
+    [data-oda-copy-prompt] copies the text of [data-oda-prompt])."""
+    return (f'<div class="prompt"><p>&ldquo;<span data-oda-prompt>{E(prompt)}</span>&rdquo;</p>'
+            f'<button type="button" class="copy-prompt" data-oda-copy-prompt aria-label="Copy the prompt" title="Copy the prompt">'
+            f'{COPY_ICON}{DONE_ICON}<span class="tip" aria-hidden="true">Copied</span></button></div>')
+
+
 def claude_steps() -> str:
     return f"""<ol class="steps">
 <li><h3>Add the connector</h3><p>In Claude: Customize, Connectors, Add custom connector. No account or key.</p>
 {copy_box()}</li>
-<li><h3>Ask with the connector</h3><p>&ldquo;{E(GUIDE_PROMPTS[0][0])}&rdquo; Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
+<li><h3>Ask with the connector</h3>{prompt_box(GUIDE_PROMPTS[0][0])}<p>Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
 <li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed (usually within a day) before it is published here.</p></li>
 </ol>
 <p class="guide"><a href="/use-in-claude/">Step-by-step guide <span aria-hidden="true">&rarr;</span></a></p>"""
@@ -1136,7 +1167,7 @@ def guide_prompts(sources: dict[str, dict]) -> str:
         calls = ", ".join(f"<code>{t}</code>" for t in tools)
         src = (f'<a href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a>' if sid
                else "A new source found on the web")
-        items.append(f'<li><p>&ldquo;{E(prompt)}&rdquo;</p><span class="src">{src} &middot; {calls}</span></li>')
+        items.append(f'<li>{prompt_box(prompt)}<span class="src">{src} &middot; {calls}</span></li>')
     return '<ul class="asks" id="try">\n' + "\n".join(items) + "\n</ul>"
 
 

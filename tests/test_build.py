@@ -198,6 +198,25 @@ def test_the_home_page_has_no_technical_detail_and_a_call_to_action():
     assert 'href="/use-in-claude/">Analyze open data from Claude</a>' in page and "/#claude" not in page
 
 
+def test_every_example_prompt_has_a_copy_button_that_copies_it_without_quotes():
+    """Each example prompt (the guide and the home page) is in a prompt_box: its text alone in [data-oda-prompt], the
+    decorative quotes outside it, and an accessible copy button that host.js handles."""
+    pages = {"guide": build_site.use_in_claude(ARTIFACTS, SOURCES, CSP), "home": build_site.home_page(ARTIFACTS, SOURCES, CSP)}
+    expected = {"guide": [p for p, sid, _ in build_site.GUIDE_PROMPTS if sid is None or sid in SOURCES],
+                "home": [build_site.GUIDE_PROMPTS[0][0]]}
+    for name, out in pages.items():
+        texts = re.findall(r'<p>&ldquo;<span data-oda-prompt>(.*?)</span>&rdquo;</p><button type="button" class="copy-prompt" '
+                           r'data-oda-copy-prompt aria-label="Copy the prompt"', out)
+        assert texts == [build_site.html.escape(p) for p in expected[name]], name
+        assert out.count("data-oda-copy-prompt") == len(texts), name
+        for text in texts:
+            assert not re.search(r'^["\u201c\u201d]|["\u201c\u201d]$', build_site.html.unescape(text))
+    host = build_site.host_js()
+    assert "[data-oda-copy-prompt]" in host and "navigator.clipboard.writeText" in host and "execCommand('copy')" in host
+    css = build_site.site_css()
+    assert ".copy-prompt{" in css and ".copy-prompt[data-copied]" in css
+
+
 def test_the_guide_to_the_connector(tmp_path, monkeypatch):
     out = build_site.use_in_claude(ARTIFACTS, SOURCES, CSP)
     assert "data-pagefind-body" in out and '<a href="/use-in-claude/" aria-current="page">Use in Claude</a>' in out

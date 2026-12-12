@@ -193,8 +193,67 @@ document.addEventListener('click', async (event) => {
     try { await navigator.clipboard.writeText(input.value); done = true; } catch { done = document.execCommand?.('copy') || false; }
     copy.textContent = done ? 'Copied' : 'Select and copy';
     setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+    return;
   }
+  const prompt = event.target.closest?.('[data-oda-copy-prompt]');
+  if (prompt) await copyPrompt(prompt);
 });
+
+// The copy button of an example prompt (prompt_box of build_site.py): copies the text of [data-oda-prompt], without
+// the decorative quotes around it, then shows "Copied" for a moment and says it to screen readers.
+async function copyPrompt(button) {
+  const text = button.closest('.prompt')?.querySelector('[data-oda-prompt]')?.textContent.replace(/\s+/g, ' ').trim();
+  if (!text) return;
+  let done = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    done = true;
+  } catch {
+    done = copyWithSelection(text);
+  }
+  const label = button.dataset.label || button.getAttribute('aria-label');
+  button.dataset.label = label;
+  clearTimeout(button.copiedTimer);
+  if (done) button.setAttribute('data-copied', '');
+  button.setAttribute('aria-label', done ? 'Copied' : 'Copy failed: select the text');
+  announce(done ? 'Prompt copied to the clipboard' : 'Copy failed: select the text of the prompt');
+  button.copiedTimer = setTimeout(() => {
+    button.removeAttribute('data-copied');
+    button.setAttribute('aria-label', label);
+  }, 2000);
+}
+
+// Without the Clipboard API (an old browser, a page not served over https): a hidden read-only text area, selected
+// with setSelectionRange (iOS Safari), its font at 16px so that iOS does not zoom.
+function copyWithSelection(text) {
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0';
+  document.body.append(area);
+  const focused = document.activeElement;
+  area.focus();
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let done = false;
+  try { done = document.execCommand('copy'); } catch { done = false; }
+  area.remove();
+  focused?.focus?.();
+  return done;
+}
+
+function announce(message) {
+  let status = document.getElementById('oda-copy-status');
+  if (!status) {
+    status = document.createElement('span');
+    status.id = 'oda-copy-status';
+    status.className = 'sr-only';
+    status.setAttribute('role', 'status');
+    document.body.append(status);
+  }
+  status.textContent = '';
+  setTimeout(() => { status.textContent = message; }, 50);
+}
 
 // --- Navigation without reload -----------------------------------------------------------------------------------
 
