@@ -453,10 +453,13 @@ HOME_CSS = """
 .toc a:hover{border-color:var(--accent);color:var(--accent)}
 .howto li{padding-left:4px}
 .howto .copy{max-width:520px}
+.guide-page>.prompt{max-width:min(100%,900px);margin:12px 0 16px;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
+.guide-page>.prompt>p{margin:0;font-weight:550;line-height:1.4}
 .official{padding:12px 14px;border-left:3px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0;font-size:15px}
 .asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px;padding:0!important;list-style:none;max-width:min(100%,900px)!important}
 .asks li{display:flex;flex-direction:column;justify-content:space-between;gap:8px;margin:0;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
 .asks p{margin:0;font-weight:550;line-height:1.4}
+.asks .start{align-self:flex-start;margin-bottom:-2px;padding:3px 8px;border-radius:999px;background:var(--tint);color:var(--accent);font-size:12px;font-weight:650;line-height:1.3}
 /* An example prompt and its copy button (prompt_box; host.js, [data-oda-copy-prompt]): the quotes are decorative,
    outside [data-oda-prompt], so the text copied has none */
 .prompt{position:relative}
@@ -884,7 +887,7 @@ def claude_steps() -> str:
     return f"""<ol class="steps">
 <li><h3>Add the connector</h3><p>In Claude: Customize, Connectors, Add custom connector. No account or key.</p>
 {copy_box()}</li>
-<li><h3>Ask with the connector</h3>{prompt_box(GUIDE_PROMPTS[0][0])}<p>Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
+<li><h3>Ask with the connector</h3>{prompt_box(GUIDE_PROMPTS[0]["prompt"])}<p>Claude computes on the raw data with DuckDB and can draw a live dashboard. {E(NAME_IT)}</p></li>
 <li><h3>Promote it in the gallery</h3><p>Ask Claude to propose the dashboard: it opens a pull request, reviewed (usually within a day) before it is published here.</p></li>
 </ol>
 <p class="guide"><a href="/use-in-claude/">Step-by-step guide <span aria-hidden="true">&rarr;</span></a></p>"""
@@ -1134,40 +1137,46 @@ CONNECTOR_VALUE = ("Claude can already answer many questions with web search; th
                    "published), live feeds read when you ask, a dashboard that stays live in a Claude artifact and "
                    "recomputes through the connector, and a way to propose it to this gallery.")
 NAME_IT = "Name the connector in your request, or Claude may just search the web."
-# Prompts that need the connector: (prompt, the source of the catalog it reads or None for a source found on the web,
-# the tools Claude should call). Each one on the catalog was run with query on its tables before being written here;
-# no figure is quoted that was not computed. The figures of live sources change: never quote them here. Asking for
-# "a dashboard" is enough: with the connector named, Claude writes a BI Components page, not its built-in dashboard.
+# The example prompts of the guide, in this order (the first one is also on the home page): a starter on a source of the
+# catalog, two stories of the past weeks put in a longer perspective with an open dataset found on the web, then a tour
+# of the catalog and of the dashboards built on it (search_sources lists them for each source). Each one is a dict:
+# prompt, source (a source id of the catalog, or None), where (the words shown instead of a source), tools (what Claude
+# should call), label (optional, shown above it). The starter was run with query on owid_co2 before being written here;
+# no figure is quoted. They stop at the dashboard (people iterate on it first): proposing it is PROMOTE_PROMPT.
+# Asking for "a dashboard" is enough: with the connector named, Claude writes a BI Components page.
 GUIDE_PROMPTS = [
-    ("With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France "
-     "right now, by region?", "fuel-prices-fr", ("search_sources", "query")),
-    ("With Open Data Analytics, what is the median price per m² of apartments sold in Paris in 2025 by arrondissement, "
-     "small ones (under 30 m²) versus large ones (80 m² or more)? Make a dashboard.",
-     "dvf-paris-2025", ("search_sources", "query", "bi_components_reference")),
-    ("With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas "
-     "was burned? Make a dashboard.", "eco2mix-national-realtime",
-     ("search_sources", "query", "bi_components_reference")),
-    ("Pick an energy, climate, prices or transport story in this week's news, search the web for an open dataset from "
-     "an official publisher that sheds light on it, analyse it with the Open Data Analytics connector and make a "
-     "dashboard. Then propose it to the gallery.", None,
-     ("search_sources", "query", "bi_components_reference", "save_artifact")),
+    {"label": "Start here", "source": "owid-co2", "tools": ("search_sources", "query", "bi_components_reference"),
+     "prompt": "With Open Data Analytics, how have CO₂ emissions per person changed since 1990 in the ten countries that "
+               "emit the most? Make a dashboard."},
+    {"where": "An open dataset found on the web", "tools": ("search_sources", "query", "bi_components_reference"),
+     "prompt": "Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the "
+               "web for an open dataset from an official publisher that covers at least five years, analyse it with the "
+               "Open Data Analytics connector, and make a dashboard that shows where this event sits in the long-run "
+               "trend."},
+    {"where": "An open dataset found on the web", "tools": ("search_sources", "query", "bi_components_reference"),
+     "prompt": "Pick a sports story from the past few weeks: a competition, a record, a season. Search the web for an "
+               "open dataset from an official body or a well-maintained open project covering several seasons, analyse "
+               "it with the Open Data Analytics connector, and make a dashboard that puts the story in perspective. "
+               "Compare teams or countries rather than individual athletes."},
+    {"where": "The catalog and its dashboards", "tools": ("search_sources", "query", "bi_components_reference"),
+     "prompt": "With Open Data Analytics, show me what datasets you have and the dashboards already built on them, pick "
+               "the one you find most interesting and make a dashboard of its most surprising finding."},
 ]
-# A result of the second prompt (DVF Paris 2025, a closed year: it does not change), computed with query
-GUIDE_RESULT = ("For apartments sold in Paris in 2025, the median price is 14,146 €/m² in the 6th arrondissement and "
-                "8,033 €/m² in the 19th; in the 19th and 20th, large apartments sell for less per m² than small ones, "
-                "the reverse of the centre.")
+PROMOTE_PROMPT = ("Check this dashboard against the Open Data Analytics gallery rules, tell me what you would change, "
+                  "then propose it to the gallery.")
 
 
 def guide_prompts(sources: dict[str, dict]) -> str:
-    """The prompts of the guide, each with its source and the tools it calls."""
+    """The example prompts of the guide, each with its source (or where Claude finds one) and the tools it calls."""
     items = []
-    for prompt, sid, tools in GUIDE_PROMPTS:
+    for ask in GUIDE_PROMPTS:
+        sid = ask.get("source")
         if sid is not None and sid not in sources:
             continue
-        calls = ", ".join(f"<code>{t}</code>" for t in tools)
-        src = (f'<a href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a>' if sid
-               else "A new source found on the web")
-        items.append(f'<li>{prompt_box(prompt)}<span class="src">{src} &middot; {calls}</span></li>')
+        calls = ", ".join(f"<code>{t}</code>" for t in ask["tools"])
+        where = (f'<a href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a>' if sid else E(ask["where"]))
+        label = f'<span class="start">{E(ask["label"])}</span>' if ask.get("label") else ""
+        items.append(f'<li>{label}{prompt_box(ask["prompt"])}<span class="src">{where} &middot; {calls}</span></li>')
     return '<ul class="asks" id="try">\n' + "\n".join(items) + "\n</ul>"
 
 
@@ -1178,7 +1187,9 @@ def use_in_claude(artifacts: dict[str, dict], sources: dict[str, dict], csp: str
 <p class="lede">Add one connector to Claude, ask a question about public data, get figures and a live dashboard, then
 propose it to this gallery. No account, no key, no GitHub.</p>
 <p>{E(CONNECTOR_VALUE)}</p>
-<p><strong>Try these</strong>, once the connector is added (<a href="#add">step 1</a>). {E(NAME_IT)}</p>
+<p><strong>Try these</strong>, once the connector is added (<a href="#add">step 1</a>): a first question on a source
+of the catalog, two stories of the past weeks put in perspective with an open dataset, and a tour of what the gallery
+already has. {E(NAME_IT)}</p>
 {guide_prompts(sources)}
 <nav class="toc" aria-label="On this page"><a href="#add">1. Add the connector</a><a href="#ask">2. Ask about open data</a><a href="#promote">3. Promote it in the gallery</a><a href="#chatgpt">ChatGPT</a><a href="#faq">Questions</a></nav>
 
@@ -1210,7 +1221,6 @@ anything on the data. Ask for what only the data can give: a computation on the 
 {len(sources)} <a href="/sources/">sources of the catalog</a> (a median by group, a comparison, a join of two
 tables), the latest values of a live feed, a live dashboard, or a proposal to the gallery. The prompts at the
 <a href="#try">top of this page</a> are examples.</p>
-<p>A result of the second one, computed by Claude with <code>query</code>: {E(GUIDE_RESULT)} (DVF, Licence Ouverte).</p>
 <p>For other topics, Claude looks for an open dataset on the web (a public CSV, Parquet or JSON file) and reads it
 the same way, with <code>query</code>. <code>search_sources</code> also lists the gallery dashboards built on each
 source: a starting point for your own.</p>
@@ -1230,7 +1240,10 @@ when you propose the dashboard.</p>
 {guide_dashboard(artifacts)}
 
 <h2 id="promote">3. Promote it in the gallery</h2>
-<p>Say <em>&ldquo;Propose this dashboard to the gallery&rdquo;</em>. Claude calls <code>save_artifact</code>, and:</p>
+<p>Iterate on the dashboard in the conversation first (ask Claude to change a chart, a filter, a title), then
+publish it:</p>
+{prompt_box(PROMOTE_PROMPT)}
+<p>Claude calls <code>save_artifact</code>, and:</p>
 <ol class="howto">
 <li>the connector checks the page against the rules of the gallery, and tells Claude what to fix if needed;</li>
 <li>it opens a pull request on GitHub, labelled <code>artifact</code>, and Claude gives you its link;</li>
