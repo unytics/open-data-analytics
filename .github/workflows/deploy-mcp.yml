@@ -15,6 +15,11 @@
 # Turnstile secret key (TURNSTILE_SECRET) and its database (ODA_FIRESTORE_DATABASE): before, the server runs without
 # them and /api/ answers 503 (the gallery shows no button).
 #
+# Only through Cloudflare: Terraform also generates the secret opendata-mcp-origin-auth (Secret Manager), gives it to the
+# Worker, which sends it in X-Origin-Auth, then writes the secret ORIGIN_AUTH_SECRET of this repository (its name, not
+# its value) once the Worker sends it. Only then does this workflow give it to the server (ORIGIN_AUTH), which from then
+# on refuses any request that does not come from the Worker (mcp/oda_mcp/origin.py), its health checks excepted.
+#
 # Runs on main only (after a merge) and by hand; never on a pull request: the gallery does not depend on it.
 # No workflow pushes to main: the server opens pull requests, a person merges them.
 name: deploy-mcp
@@ -93,6 +98,7 @@ jobs:
       - name: Deploy on Cloud Run
         env:
           TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          ORIGIN_AUTH_SECRET: ${{ secrets.ORIGIN_AUTH_SECRET }}
         run: |
           envs="PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2"
           secrets="GITHUB_TOKEN_ODA=opendata-mcp-github-token:latest"
@@ -102,6 +108,11 @@ jobs:
           else
             echo "::notice::No TURNSTILE_SITE_KEY yet (Terraform): the votes and reports of the gallery stay off"
           fi
+          if [ -n "$ORIGIN_AUTH_SECRET" ]; then
+            secrets="$secrets,ORIGIN_AUTH=$ORIGIN_AUTH_SECRET:latest"
+          else
+            echo "::notice::No ORIGIN_AUTH_SECRET yet (Terraform): the server also answers calls made straight to Cloud Run"
+          fi
           # Memory: DuckDB is capped at 1 GB (ODA_DUCKDB_MEMORY), the download cache lives in /tmp, which Cloud Run
           # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. Two instances at most, none when idle.
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
@@ -109,15 +120,32 @@ jobs:
             --min-instances 0 --max-instances 2 --concurrency 20 \
             --cpu 2 --memory 4Gi --timeout 300 \
             --set-env-vars "$envs" --update-secrets "$secrets" --quiet
-          # The secrets opendata-mcp-github-token (the GitHub token of save_artifact) and opendata-mcp-turnstile-secret
-          # (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads them. Public access (allUsers invoker) is managed
-          # by Terraform too.
+          # The secrets opendata-mcp-github-token (the GitHub token of save_artifact), opendata-mcp-turnstile-secret and
+          # opendata-mcp-origin-auth (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads
+          # them. Public access (allUsers invoker) is managed by Terraform too: the server itself refuses what does not
+          # come from the Worker (ORIGIN_AUTH).
 
+      # At the address of Cloud Run: the health of the new revision (open), and, with ORIGIN_AUTH, the MCP endpoint
+      # refuses a call that does not come from the Worker. Then the smoke test through Cloudflare (the Worker and its
+      # routes are deployed by Terraform), as the clients call it.
       - name: Smoke test
+        env:
+          ORIGIN_AUTH_SECRET: ${{ secrets.ORIGIN_AUTH_SECRET }}
         run: |
           url=$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')
           echo "::add-mask::$url"
-          python3 .github/workflows/mcp_smoke.py "$url/mcp"
-          # Through Cloudflare (the Worker and its route are deployed by Terraform): a warning if it does not answer
-          python3 .github/workflows/mcp_smoke.py "$PUBLIC_URL" \
-            || echo "::warning::$PUBLIC_URL does not answer: check the Worker and its route in unytics/terraform"
+          for i in $(seq 1 18); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url/mcp/health" || true)
+            echo "Cloud Run, /mcp/health: HTTP $status"
+            [ "$status" = 200 ] && break
+            [ "$i" = 18 ] && { echo "::error::The new revision does not answer its health check"; exit 1; }
+            sleep 10
+          done
+          status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' -H 'CF-Connecting-IP: 203.0.113.7' \
+            --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' "$url/mcp" || true)
+          echo "Cloud Run, /mcp without the header of the Worker: HTTP $status"
+          if [ -n "$ORIGIN_AUTH_SECRET" ] && [ "$status" != 403 ]; then
+            echo "::error::The server answers calls that do not come from the Worker (HTTP $status, 403 expected)"; exit 1
+          fi
+          python3 .github/workflows/mcp_smoke.py "$PUBLIC_URL"

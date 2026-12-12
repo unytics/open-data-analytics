@@ -32,6 +32,7 @@ from fastmcp.tools.base import ToolResult
 from mcp.types import Icon, TextContent, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
@@ -42,6 +43,7 @@ from .engine import Engine, Refused
 from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
 from .limits import ALL, Limiter, RateLimited, client_address
+from .origin import OriginAuth
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
 from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
 from .texts import (CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference,
@@ -381,11 +383,14 @@ def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
         return JSONResponse({"ok": True, "bi_components": BI_COMPONENTS_VERSION, "save_artifact": writer is not None,
                              "community": community}, headers={"Cache-Control": "no-store"})
 
+    health_paths = ["/healthz", f"{settings.mcp_path}/health"]
     return Starlette(
-        routes=[Route("/healthz", health), Route(f"{settings.mcp_path}/health", health),
+        routes=[*(Route(path, health) for path in health_paths),
                 *api.routes(settings, store if community else None, lambda: published, verifier=verifier),
                 Mount("/", app=mcp_app)],
         lifespan=mcp_app.lifespan,
+        # Only the Worker of opendata.unytics.io, when ORIGIN_AUTH is set (origin.py); the health checks stay open
+        middleware=[Middleware(OriginAuth, secret=settings.origin_auth, open_paths=health_paths)],
     )
 
 

@@ -3,8 +3,9 @@
 Each instance counts on its own (Cloud Run runs two at most), in sliding windows. The address is the one
 Cloudflare saw (CF-Connecting-IP, set by the Worker of opendata.unytics.io/mcp), else the last address of
 X-Forwarded-For (the one Google's front end appended for a call made straight to *.run.app), else the peer.
-A client can write CF-Connecting-IP itself when it calls *.run.app directly: the limits that hold for every
-address together (`ALL`) bound what such a client can do.
+A client could write CF-Connecting-IP itself if it called *.run.app directly: in production the server answers only
+the Worker (ORIGIN_AUTH, origin.py), which passes on the address Cloudflare saw. Without ORIGIN_AUTH (local runs), the
+limits that hold for every address together (`ALL`) bound what such a client can do.
 """
 
 from __future__ import annotations
