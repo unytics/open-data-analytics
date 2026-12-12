@@ -387,9 +387,18 @@ the gallery. For example:
   `bi_components_reference`; the artifact calls `run_queries`)
 - "With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas was
   burned? Make a dashboard." (the same)
-- "Pick an energy, climate, prices or transport story in this week's news, search the web for an open dataset from an
-  official publisher that sheds light on it, analyse it with the Open Data Analytics connector and make a dashboard.
-  Then propose it to the gallery." (a new source: `query` on its URL, then `save_artifact` once you agree)
+- "Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the web for an
+  open dataset from an official publisher that covers at least five years, analyse it with the Open Data Analytics
+  connector, and make a dashboard that shows where this event sits in the long-run trend." (a new source: `query` on
+  its URL)
+- "Pick a sports story from the past few weeks: a competition, a record, a season. Search the web for an open dataset
+  from an official body or a well-maintained open project covering several seasons, analyse it with the Open Data
+  Analytics connector, and make a dashboard that puts the story in perspective. Compare teams or countries rather than
+  individual athletes." (the same)
+
+The examples stop at the dashboard: iterate on it in the conversation first, then publish it with "Check this
+dashboard against the Open Data Analytics gallery rules, tell me what you would change, then propose it to the
+gallery." (`save_artifact`, once you agree)
 
 For a live dashboard the artifact declares the capability the reference describes, with the connector's name. Other
 MCP clients use the same URL (streamable HTTP).

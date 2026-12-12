@@ -202,7 +202,8 @@ def test_every_example_prompt_has_a_copy_button_that_copies_it_without_quotes():
     """Each example prompt (the guide and the home page) is in a prompt_box: its text alone in [data-oda-prompt], the
     decorative quotes outside it, and an accessible copy button that host.js handles."""
     pages = {"guide": build_site.use_in_claude(ARTIFACTS, SOURCES, CSP), "home": build_site.home_page(ARTIFACTS, SOURCES, CSP)}
-    expected = {"guide": [p for p, sid, _ in build_site.GUIDE_PROMPTS if sid is None or sid in SOURCES],
+    expected = {"guide": [p for p, sid, _ in build_site.GUIDE_PROMPTS if sid is None or sid in SOURCES]
+                + [build_site.PROMOTE_PROMPT],
                 "home": [build_site.GUIDE_PROMPTS[0][0]]}
     for name, out in pages.items():
         texts = re.findall(r'<p>&ldquo;<span data-oda-prompt>(.*?)</span>&rdquo;</p><button type="button" class="copy-prompt" '
@@ -225,11 +226,16 @@ def test_the_guide_to_the_connector(tmp_path, monkeypatch):
         assert f'href="{url}"' in out, url
     for tool in ("search_sources", "query", "bi_components_reference", "run_queries", "save_artifact"):
         assert f"<code>{tool}</code>" in out, tool
-    assert build_site.html.escape(build_site.NAME_IT) in out and len(build_site.GUIDE_PROMPTS) == 4
+    assert build_site.html.escape(build_site.NAME_IT) in out and len(build_site.GUIDE_PROMPTS) == 5
+    # The examples stop at the dashboard (people iterate first); proposing it is the prompt of section 3
+    assert build_site.PROMOTE_PROMPT.endswith("then propose it to the gallery.")
+    promote = out[out.index('<h2 id="promote">'):out.index('<h2 id="chatgpt">')]
+    assert f"<span data-oda-prompt>{build_site.html.escape(build_site.PROMOTE_PROMPT)}</span>" in promote
     for prompt, sid, tools in build_site.GUIDE_PROMPTS:
         assert sid is None or (sid in SOURCES and f'href="/sources/{sid}/"' in out)
         assert "Open Data Analytics" in prompt and build_site.html.escape(prompt) in out  # the prompt names the connector
-        assert set(tools) <= {"search_sources", "query", "bi_components_reference", "save_artifact"}
+        assert set(tools) <= {"search_sources", "query", "bi_components_reference"}
+        assert "gallery" not in prompt.lower() and "propose" not in prompt.lower()
     assert any(sid is None for _, sid, _ in build_site.GUIDE_PROMPTS) and "A new source found on the web" in out
     for anchor in ("add", "ask", "promote", "chatgpt", "faq"):
         assert f'<h2 id="{anchor}">' in out and f'href="#{anchor}"' in out

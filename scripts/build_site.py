@@ -453,6 +453,8 @@ HOME_CSS = """
 .toc a:hover{border-color:var(--accent);color:var(--accent)}
 .howto li{padding-left:4px}
 .howto .copy{max-width:520px}
+.guide-page>.prompt{max-width:min(100%,900px);margin:12px 0 16px;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
+.guide-page>.prompt>p{margin:0;font-weight:550;line-height:1.4}
 .official{padding:12px 14px;border-left:3px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0;font-size:15px}
 .asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0 16px;padding:0!important;list-style:none;max-width:min(100%,900px)!important}
 .asks li{display:flex;flex-direction:column;justify-content:space-between;gap:8px;margin:0;padding:14px 16px;border:1px solid var(--rule);border-radius:12px;background:var(--bg)}
@@ -1147,11 +1149,18 @@ GUIDE_PROMPTS = [
     ("With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas "
      "was burned? Make a dashboard.", "eco2mix-national-realtime",
      ("search_sources", "query", "bi_components_reference")),
-    ("Pick an energy, climate, prices or transport story in this week's news, search the web for an open dataset from "
-     "an official publisher that sheds light on it, analyse it with the Open Data Analytics connector and make a "
-     "dashboard. Then propose it to the gallery.", None,
-     ("search_sources", "query", "bi_components_reference", "save_artifact")),
+    ("Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the web for an "
+     "open dataset from an official publisher that covers at least five years, analyse it with the Open Data Analytics "
+     "connector, and make a dashboard that shows where this event sits in the long-run trend.", None,
+     ("search_sources", "query", "bi_components_reference")),
+    ("Pick a sports story from the past few weeks: a competition, a record, a season. Search the web for an open dataset "
+     "from an official body or a well-maintained open project covering several seasons, analyse it with the Open Data "
+     "Analytics connector, and make a dashboard that puts the story in perspective. Compare teams or countries rather "
+     "than individual athletes.", None, ("search_sources", "query", "bi_components_reference")),
 ]
+# The examples stop at the dashboard, so that people iterate on it first; proposing it is its own prompt (section 3)
+PROMOTE_PROMPT = ("Check this dashboard against the Open Data Analytics gallery rules, tell me what you would change, "
+                  "then propose it to the gallery.")
 # A result of the second prompt (DVF Paris 2025, a closed year: it does not change), computed with query
 GUIDE_RESULT = ("For apartments sold in Paris in 2025, the median price is 14,146 €/m² in the 6th arrondissement and "
                 "8,033 €/m² in the 19th; in the 19th and 20th, large apartments sell for less per m² than small ones, "
@@ -1230,7 +1239,10 @@ when you propose the dashboard.</p>
 {guide_dashboard(artifacts)}
 
 <h2 id="promote">3. Promote it in the gallery</h2>
-<p>Say <em>&ldquo;Propose this dashboard to the gallery&rdquo;</em>. Claude calls <code>save_artifact</code>, and:</p>
+<p>Iterate on the dashboard in the conversation first (ask Claude to change a chart, a filter, a title), then
+publish it:</p>
+{prompt_box(PROMOTE_PROMPT)}
+<p>Claude calls <code>save_artifact</code>, and:</p>
 <ol class="howto">
 <li>the connector checks the page against the rules of the gallery, and tells Claude what to fix if needed;</li>
 <li>it opens a pull request on GitHub, labelled <code>artifact</code>, and Claude gives you its link;</li>
