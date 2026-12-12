@@ -143,3 +143,16 @@ test('every /api answer bypasses the cache of the zone, GET /api/counts included
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
   }
 });
+
+test('the secret ORIGIN_AUTH goes to the server in X-Origin-Auth; a value sent by the client never does', async () => {
+  const env = { MCP_ORIGIN: ORIGIN, ORIGIN_AUTH: 'the-secret' };
+  for (const url of ['https://opendata.unytics.io/mcp', 'https://opendata.unytics.io/api/counts']) {
+    const { forwarded } = await call(url, { env, headers: { 'X-Origin-Auth': 'forged', 'CF-Connecting-IP': '203.0.113.7' } });
+    assert.equal(forwarded[0].headers.get('X-Origin-Auth'), 'the-secret', url);
+    assert.equal(forwarded[0].headers.get('CF-Connecting-IP'), '203.0.113.7');
+  }
+  const { forwarded } = await call('https://opendata.unytics.io/mcp', { headers: { 'X-Origin-Auth': 'forged' } });
+  assert.equal(forwarded[0].headers.get('X-Origin-Auth'), null, 'without the secret (before Terraform), no header');
+  const site = await call('https://opendata.unytics.io/mcpx', { env });
+  assert.equal(site.forwarded[0].headers.get('X-Origin-Auth'), null, 'the static site never gets it');
+});

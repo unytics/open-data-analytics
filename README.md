@@ -424,13 +424,20 @@ manual step on Google Cloud, Cloudflare or GitHub.
 - **Google Cloud**, community features: the Firestore database `opendata` (native mode, europe-west1; the runtime
   account may read and write it, and no other database) and the secret `opendata-mcp-turnstile-secret` (the
   Turnstile secret key, read by the runtime account only).
+- **Only through Cloudflare**: the service is public at its own address (`*.run.app`) too, where a client could write
+  `CF-Connecting-IP` itself (the rate limits and the fingerprint of the votes read it). Terraform generates a secret,
+  `opendata-mcp-origin-auth` in Secret Manager (read by the runtime account only), which is also the secret
+  `ORIGIN_AUTH` of the Worker: the Worker sends it in the header `X-Origin-Auth` of every request it forwards, and the
+  server, given it as `ORIGIN_AUTH`, refuses (403) any request without it, except its health checks
+  (`mcp/oda_mcp/origin.py`). Without `ORIGIN_AUTH` (locally, in the tests) nothing is checked.
 - **Cloudflare**: the DNS record of opendata.unytics.io (proxied, SSL full), the Worker `opendata-mcp-router` and its
   routes `opendata.unytics.io/mcp*` and `opendata.unytics.io/api/*`, the Turnstile widget of the gallery (managed
   mode, this hostname only). Its source is `cloudflare/worker.js` of this repository at the commit pinned in
   unytics/terraform: to publish a change of the Worker, change that pinned commit there. No Cloudflare token here.
 - **GitHub**: the four secrets `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_DEPLOYER_SERVICE_ACCOUNT`,
   `GCP_WORKLOAD_IDENTITY_PROVIDER`, the secret `TURNSTILE_SITE_KEY` (a public value: the site key, read by the build
-  of the site; it exists only once the database and the secret key are ready), the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
+  of the site; it exists only once the database and the secret key are ready), the secret `ORIGIN_AUTH_SECRET` (the
+  name of the secret in Secret Manager, not its value; it exists only once the Worker sends the header), the labels `artifact` and `needs-mirror`, the ruleset of `main` (pull request
   and status check **`ci`** required, no force push, no deletion) and GitHub Pages (custom domain).
 
 What this repository deploys:
@@ -442,8 +449,10 @@ What this repository deploys:
   4 GiB: DuckDB 1 GB plus the download cache, which Cloud Run keeps in memory; 300 s timeout;
   `PUBLIC_URL=https://opendata.unytics.io/mcp`; `GITHUB_TOKEN_ODA` from the secret `opendata-mcp-github-token`; once
   `TURNSTILE_SITE_KEY` exists, `TURNSTILE_SECRET` from `opendata-mcp-turnstile-secret` and
-  `ODA_FIRESTORE_DATABASE=opendata`), then
-  runs a smoke test (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query). It fails at its
+  `ODA_FIRESTORE_DATABASE=opendata`; once `ORIGIN_AUTH_SECRET` exists, `ORIGIN_AUTH` from that secret), then
+  runs a smoke test (`.github/workflows/mcp_smoke.py`: health, initialize, the five tools, a query) through
+  opendata.unytics.io, and checks at the address of Cloud Run that the health answers and, with `ORIGIN_AUTH`, that
+  the MCP endpoint refuses a call that does not come from the Worker. It fails at its
   first step, with the names of the missing secrets, when the `GCP_*` secrets are not set. It never runs on a pull
   request: `ci` does not depend on it.
 

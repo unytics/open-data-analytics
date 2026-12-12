@@ -27,6 +27,9 @@ class Settings:
     # A fine-grained token limited to the repository (Contents and Pull requests: read and write)
     github_token: str | None = field(default=None, repr=False)
     cache_dir: Path = Path(tempfile.gettempdir()) / "oda-mcp-cache"
+    # The secret the Cloudflare Worker sends in X-Origin-Auth (origin.py): when set, the server answers only the Worker
+    # (and the health checks); deploy-mcp.yml sets it from Secret Manager once Terraform has created it
+    origin_auth: str | None = field(default=None, repr=False)
 
     # Community features of the gallery (api.py): votes, reports, counts. Off until both are set (deploy-mcp.yml sets
     # them once Terraform has created the database and the Turnstile widget): /api/ then answers 503 and the gallery
@@ -77,6 +80,7 @@ def from_env() -> Settings:
         repository=os.environ.get("GITHUB_REPOSITORY_ODA") or defaults.repository,
         base_branch=os.environ.get("GITHUB_BASE_BRANCH_ODA") or defaults.base_branch,
         github_token=os.environ.get("GITHUB_TOKEN_ODA") or None,
+        origin_auth=os.environ.get("ORIGIN_AUTH") or None,
         turnstile_secret=os.environ.get("TURNSTILE_SECRET") or None,
         firestore_database=os.environ.get("ODA_FIRESTORE_DATABASE") or None,
         gcp_project=os.environ.get("ODA_GCP_PROJECT") or None,
