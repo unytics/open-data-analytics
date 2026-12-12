@@ -1136,47 +1136,31 @@ CONNECTOR_VALUE = ("Claude can already answer many questions with web search; th
                    "published), live feeds read when you ask, a dashboard that stays live in a Claude artifact and "
                    "recomputes through the connector, and a way to propose it to this gallery.")
 NAME_IT = "Name the connector in your request, or Claude may just search the web."
-# Prompts that need the connector: (prompt, the source of the catalog it reads or None for a source found on the web,
-# the tools Claude should call). Each one on the catalog was run with query on its tables before being written here;
-# no figure is quoted that was not computed. The figures of live sources change: never quote them here. Asking for
-# "a dashboard" is enough: with the connector named, Claude writes a BI Components page, not its built-in dashboard.
+# The example prompts of the guide (and the first one on the home page): (prompt, the tools Claude should call). Both
+# start from a recent story and put it in a longer perspective with an open dataset found on the web, so that they do
+# not go stale; they stop at the dashboard (people iterate on it first): proposing it is PROMOTE_PROMPT (section 3).
+# Asking for "a dashboard" is enough: with the connector named, Claude writes a BI Components page, not its built-in
+# dashboard.
 GUIDE_PROMPTS = [
-    ("With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France "
-     "right now, by region?", "fuel-prices-fr", ("search_sources", "query")),
-    ("With Open Data Analytics, what is the median price per m² of apartments sold in Paris in 2025 by arrondissement, "
-     "small ones (under 30 m²) versus large ones (80 m² or more)? Make a dashboard.",
-     "dvf-paris-2025", ("search_sources", "query", "bi_components_reference")),
-    ("With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas "
-     "was burned? Make a dashboard.", "eco2mix-national-realtime",
-     ("search_sources", "query", "bi_components_reference")),
     ("Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the web for an "
      "open dataset from an official publisher that covers at least five years, analyse it with the Open Data Analytics "
-     "connector, and make a dashboard that shows where this event sits in the long-run trend.", None,
+     "connector, and make a dashboard that shows where this event sits in the long-run trend.",
      ("search_sources", "query", "bi_components_reference")),
     ("Pick a sports story from the past few weeks: a competition, a record, a season. Search the web for an open dataset "
      "from an official body or a well-maintained open project covering several seasons, analyse it with the Open Data "
      "Analytics connector, and make a dashboard that puts the story in perspective. Compare teams or countries rather "
-     "than individual athletes.", None, ("search_sources", "query", "bi_components_reference")),
+     "than individual athletes.", ("search_sources", "query", "bi_components_reference")),
 ]
-# The examples stop at the dashboard, so that people iterate on it first; proposing it is its own prompt (section 3)
 PROMOTE_PROMPT = ("Check this dashboard against the Open Data Analytics gallery rules, tell me what you would change, "
                   "then propose it to the gallery.")
-# A result of the second prompt (DVF Paris 2025, a closed year: it does not change), computed with query
-GUIDE_RESULT = ("For apartments sold in Paris in 2025, the median price is 14,146 €/m² in the 6th arrondissement and "
-                "8,033 €/m² in the 19th; in the 19th and 20th, large apartments sell for less per m² than small ones, "
-                "the reverse of the centre.")
 
 
-def guide_prompts(sources: dict[str, dict]) -> str:
-    """The prompts of the guide, each with its source and the tools it calls."""
+def guide_prompts() -> str:
+    """The example prompts of the guide, each with the tools it calls."""
     items = []
-    for prompt, sid, tools in GUIDE_PROMPTS:
-        if sid is not None and sid not in sources:
-            continue
+    for prompt, tools in GUIDE_PROMPTS:
         calls = ", ".join(f"<code>{t}</code>" for t in tools)
-        src = (f'<a href="/sources/{sid}/">{E(short_source(sources[sid]["title"]))}</a>' if sid
-               else "A new source found on the web")
-        items.append(f'<li>{prompt_box(prompt)}<span class="src">{src} &middot; {calls}</span></li>')
+        items.append(f'<li>{prompt_box(prompt)}<span class="src">An open dataset found on the web &middot; {calls}</span></li>')
     return '<ul class="asks" id="try">\n' + "\n".join(items) + "\n</ul>"
 
 
@@ -1187,8 +1171,9 @@ def use_in_claude(artifacts: dict[str, dict], sources: dict[str, dict], csp: str
 <p class="lede">Add one connector to Claude, ask a question about public data, get figures and a live dashboard, then
 propose it to this gallery. No account, no key, no GitHub.</p>
 <p>{E(CONNECTOR_VALUE)}</p>
-<p><strong>Try these</strong>, once the connector is added (<a href="#add">step 1</a>). {E(NAME_IT)}</p>
-{guide_prompts(sources)}
+<p><strong>Try one of these</strong>, once the connector is added (<a href="#add">step 1</a>): each starts from a
+recent story and puts it in perspective with an open dataset. {E(NAME_IT)}</p>
+{guide_prompts()}
 <nav class="toc" aria-label="On this page"><a href="#add">1. Add the connector</a><a href="#ask">2. Ask about open data</a><a href="#promote">3. Promote it in the gallery</a><a href="#chatgpt">ChatGPT</a><a href="#faq">Questions</a></nav>
 
 <h2 id="add">1. Add the connector</h2>
@@ -1219,7 +1204,6 @@ anything on the data. Ask for what only the data can give: a computation on the 
 {len(sources)} <a href="/sources/">sources of the catalog</a> (a median by group, a comparison, a join of two
 tables), the latest values of a live feed, a live dashboard, or a proposal to the gallery. The prompts at the
 <a href="#try">top of this page</a> are examples.</p>
-<p>A result of the second one, computed by Claude with <code>query</code>: {E(GUIDE_RESULT)} (DVF, Licence Ouverte).</p>
 <p>For other topics, Claude looks for an open dataset on the web (a public CSV, Parquet or JSON file) and reads it
 the same way, with <code>query</code>. <code>search_sources</code> also lists the gallery dashboards built on each
 source: a starting point for your own.</p>

@@ -117,8 +117,9 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   to a pull request labelled `artifact`); linked from the hero and the footer.
 - **The guide to the connector** (`/use-in-claude/`, `use_in_claude` of `build_site.py`): add the connector in
   Claude (the steps, who may add it on each plan, how to turn it on in a conversation, links to the Claude Help Center
-  rather than a copy of it), four prompts that need the connector (`GUIDE_PROMPTS`: each names it, computes on a
-  source of the catalog, and was run with `query` first; no figure of a live source), the tools of the server, what `save_artifact` really does
+  rather than a copy of it), two example prompts with a copy button (`GUIDE_PROMPTS`: a news or sports story put in
+  perspective with an open dataset found on the web; they name the connector and stop at the dashboard), the tools of
+  the server, a copyable prompt to check the dashboard and propose it (`PROMOTE_PROMPT`), what `save_artifact` really does
   (pull request labelled `artifact`, `ci`, review, publication; no GitHub account; what is public), one line on
   ChatGPT, a short FAQ. Linked from the header ("Use in Claude"), the hero, "Use it in Claude" of the gallery, Vision
   and How it works. Captures, in `static/use-in-claude/` (copied to `/use-in-claude/`):
@@ -380,17 +381,10 @@ Claude can already answer many questions with web search; the connector adds com
 files of the catalog, live feeds read when asked, a dashboard that stays live in a Claude artifact, and proposals to
 the gallery. For example:
 
-- "With Open Data Analytics, how much more does diesel cost at motorway stations than on ordinary roads in France
-  right now, by region?" (`search_sources`, `query`)
-- "With Open Data Analytics, what is the median price per m² of apartments sold in Paris in 2025 by arrondissement,
-  small ones (under 30 m²) versus large ones (80 m² or more)? Make a dashboard." (`search_sources`, `query`,
-  `bi_components_reference`; the artifact calls `run_queries`)
-- "With Open Data Analytics, how carbon-intensive has French electricity been each day this week, and how much gas was
-  burned? Make a dashboard." (the same)
 - "Pick a story from the news of the past few weeks about energy, climate, prices or transport. Search the web for an
   open dataset from an official publisher that covers at least five years, analyse it with the Open Data Analytics
-  connector, and make a dashboard that shows where this event sits in the long-run trend." (a new source: `query` on
-  its URL)
+  connector, and make a dashboard that shows where this event sits in the long-run trend." (`search_sources`, then
+  `query` on the URL of the file, `bi_components_reference`)
 - "Pick a sports story from the past few weeks: a competition, a record, a season. Search the web for an open dataset
   from an official body or a well-maintained open project covering several seasons, analyse it with the Open Data
   Analytics connector, and make a dashboard that puts the story in perspective. Compare teams or countries rather than
