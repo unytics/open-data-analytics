@@ -305,13 +305,13 @@ isolates it; the CI checks what the browser cannot:
 ## BI Components version
 
 The gallery and the MCP server use one exact version of BI Components, `BI_COMPONENTS_VERSION` in
-`scripts/catalog.py` (today 1.15.0): the Host of the site (`bi-components-host.js`, whose frames load the
+`scripts/catalog.py` (today 1.16.0): the Host of the site (`bi-components-host.js`, whose frames load the
 `bi-components.js` next to it), the pages to download and the reference the server gives models read it. Artifacts
 name no version. To move to another version, in one pull request:
 
 ```sh
-python scripts/bump_bi_components.py 1.15.0   # checks the files on jsDelivr, then rewrites the constant
-# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.15.0 (the Python package, same version)
+python scripts/bump_bi_components.py 1.16.0   # checks the files on jsDelivr, then rewrites the constant
+# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.16.0 (the Python package, same version)
 ```
 
 then run the checks of "Add an artifact" and read the changelog of BI Components.
