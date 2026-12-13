@@ -1,5 +1,7 @@
 """ArtifactStore: the life of an artifact of the gallery, behind one interface with neutral names (no word of the
-gallery in it), so that another product (BI Components) can reuse it.
+gallery in it). Its versions are kept by an ArtifactStore of BI Components (`bi_components.store`): immutable versions
+numbered from 1, with a metadata that may change; this module adds the gallery's part on top of it: the status of a
+version and its pull request (in that metadata), the votes, the reports and the moderation.
 
     save_version(artifact_id | None, content) -> (artifact_id, n)   a new immutable version, status draft
     list_versions(artifact_id) -> [Version]                         oldest first
@@ -20,12 +22,18 @@ Votes and reports belong to the artifact, not to a version.
 One source of truth per state: drafts and proposals live in the database (their content with them); the published
 content lives in Git (the version keeps its commit_sha and a reference, content_ref, not a copy).
 
+A version of BI Components (`bi_components.ArtifactVersion`) holds the page (`html`: the fragment of
+artifacts/<id>/dashboard.html) and, in its metadata, the `status`, the `content` (what save_artifact prepared: files,
+branch, pull request), `content_ref`, `pr_url` and `commit_sha`: `version_of` reads it as a `Version`.
+
 Implementations:
 - `CompositeStore(records, publisher)`: the records (versions, votes, reports, counts) in a `Records` backend, the
   content proposed as a pull request by a `Publisher` (`GitHubPublisher`: GitHubWriter, which never merges);
-- `MemoryRecords`: everything in memory (tests; and the server when no database is configured: save_artifact then
-  works as before, its versions are only kept for the life of the instance);
-- `FirestoreRecords` (firestore.py): Firestore, the database of the server on Cloud Run.
+- `MemoryRecords`: votes and reports in memory, versions in a `FileSystemArtifactStore` of BI Components (a temporary
+  folder by default: the tests; and the server when no database is configured: save_artifact then works as before,
+  its versions are only kept for the life of the instance);
+- `FirestoreRecords` (firestore.py): Firestore, the database of the server on Cloud Run; its versions in
+  `FirestoreArtifactStore`, an ArtifactStore of BI Components on the same documents.
 
 Moderation: an artifact with REPORT_THRESHOLD reports or more is `hidden` in counts() until a maintainer decides:
 `moderation: "kept"` on its document (shown again, whatever the reports) or `"hidden"` (hidden whatever the reports).
@@ -35,9 +43,13 @@ See README.md, "Community".
 from __future__ import annotations
 
 import datetime as dt
+import tempfile
 import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
+
+from bi_components import ArtifactStore as VersionStore
+from bi_components import ArtifactVersion, FileSystemArtifactStore
 
 DRAFT, PROPOSED, PUBLISHED, REJECTED = "draft", "proposed", "published", "rejected"
 DECISIONS = (PUBLISHED, REJECTED)
@@ -130,13 +142,70 @@ def _title(content: dict) -> str:
     return str(content.get("title") or "")[:200]
 
 
-class MemoryRecords:
-    """Records in memory, behind one lock: the tests, and a server without database."""
+# --- versions, in an ArtifactStore of BI Components ---------------------------------------------------------------
 
-    def __init__(self) -> None:
+def page_of(artifact_id: str, content: dict | None) -> str:
+    """The page a version proposes: artifacts/<id>/dashboard.html of its files ("" when it has none)."""
+    return str(((content or {}).get("files") or {}).get(f"artifacts/{artifact_id}/dashboard.html") or "")
+
+
+def _datetime(value: str) -> dt.datetime:
+    try:
+        return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return now()
+
+
+def version_of(saved: ArtifactVersion) -> Version:
+    """A version of the gallery, from a version of BI Components and its metadata."""
+    m = saved.metadata
+    return Version(saved.id, saved.version, m.get("status") or DRAFT, m.get("content"), m.get("content_ref"), saved.author,
+                   _datetime(saved.created_at), m.get("pr_url"), m.get("commit_sha"))
+
+
+def status_changes(status: str, pr_url: str | None = None, commit_sha: str | None = None) -> dict[str, Any]:
+    """What a change of status writes in the metadata of a version: once published, its content is in Git (the version
+    keeps a reference, not a copy)."""
+    changes: dict[str, Any] = {"status": status}
+    if pr_url:
+        changes["pr_url"] = pr_url
+    if commit_sha:
+        changes["commit_sha"] = commit_sha
+    if status == PUBLISHED:
+        changes.update(content=None, content_ref=f"git:{commit_sha}" if commit_sha else "git")
+    return changes
+
+
+class StoredVersions:
+    """The versions of `Records`, kept by `self.versions_store`, an ArtifactStore of BI Components."""
+
+    versions_store: VersionStore
+
+    def _save_version(self, artifact_id: str, content: dict, author: str | None, title: str) -> int:
+        saved = self.versions_store.save(page_of(artifact_id, content), title=title, artifact_id=artifact_id, author=author,
+                                         metadata={"status": DRAFT, "content": dict(content)})
+        return saved.version
+
+    def versions(self, artifact_id: str) -> list[Version]:
+        return [version_of(saved) for saved in self.versions_store.versions(artifact_id)]
+
+    def version(self, artifact_id: str, n: int) -> Version | None:
+        saved = self.versions_store.get(artifact_id, n)
+        return version_of(saved) if saved else None
+
+    def _set_status(self, artifact_id: str, n: int, status: str, pr_url: str | None, commit_sha: str | None) -> Version:
+        """Raises KeyError when there is no such version."""
+        return version_of(self.versions_store.update_metadata(artifact_id, n, status_changes(status, pr_url, commit_sha)))
+
+
+class MemoryRecords(StoredVersions):
+    """Votes and reports in memory, behind one lock, and versions in `versions` (a FileSystemArtifactStore of BI
+    Components in a temporary folder by default): the tests, and a server without database."""
+
+    def __init__(self, versions: VersionStore | None = None) -> None:
         self._lock = threading.Lock()
+        self.versions_store = versions if versions is not None else FileSystemArtifactStore(tempfile.mkdtemp(prefix="oda-versions-"))
         self._artifacts: dict[str, Artifact] = {}
-        self._versions: dict[str, list[Version]] = {}
         self._votes: dict[str, set[str]] = {}
         self._reports: dict[str, dict[str, str]] = {}
 
@@ -144,40 +213,21 @@ class MemoryRecords:
         return self._artifacts.setdefault(artifact_id, Artifact(artifact_id))
 
     def add_version(self, artifact_id: str, content: dict, author: str | None, title: str) -> int:
+        n = self._save_version(artifact_id, content, author, title)
         with self._lock:
-            versions = self._versions.setdefault(artifact_id, [])
-            n = len(versions) + 1
-            versions.append(Version(artifact_id, n, DRAFT, dict(content), author=author))
             self._artifacts[artifact_id] = replace(self._artifact(artifact_id), title=title or self._artifact(artifact_id).title)
-            return n
-
-    def versions(self, artifact_id: str) -> list[Version]:
-        return list(self._versions.get(artifact_id, []))
-
-    def version(self, artifact_id: str, n: int) -> Version | None:
-        versions = self._versions.get(artifact_id, [])
-        return versions[n - 1] if 0 < n <= len(versions) else None
+        return n
 
     def artifact(self, artifact_id: str) -> Artifact | None:
         return self._artifacts.get(artifact_id)
 
     def set_status(self, artifact_id: str, n: int, status: str, *, pr_url: str | None = None,
                    commit_sha: str | None = None) -> Version:
-        with self._lock:
-            current = self.version(artifact_id, n)
-            if current is None:
-                raise KeyError(f"{artifact_id} has no version {n}")
-            changes: dict[str, Any] = {"status": status}
-            if pr_url:
-                changes["pr_url"] = pr_url
-            if commit_sha:
-                changes["commit_sha"] = commit_sha
-            if status == PUBLISHED:
-                changes.update(content=None, content_ref=f"git:{commit_sha}" if commit_sha else "git")
+        updated = self._set_status(artifact_id, n, status, pr_url, commit_sha)
+        if status == PUBLISHED:
+            with self._lock:
                 self._artifacts[artifact_id] = replace(self._artifact(artifact_id), published_version=n)
-            updated = replace(current, **changes)
-            self._versions[artifact_id][n - 1] = updated
-            return updated
+        return updated
 
     def vote(self, artifact_id: str, fingerprint: str, on: bool) -> tuple[bool, int]:
         with self._lock:

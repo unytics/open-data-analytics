@@ -504,7 +504,10 @@ still a pull request that goes through the review.
   call to siteverify and one Firestore commit, on HTTPS connections kept open between requests
   (`mcp/oda_mcp/keepalive.py`), with the access token of the metadata server kept until it expires; its answer has a
   `Server-Timing` header (`verify`, `store`, `total`, in ms), also written to the logs.
-- **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, meant to be reused by BI Components:
+- **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, built on the ArtifactStore of BI
+  Components (`bi_components.store`): the versions are an ArtifactStore of the library (`FileSystemArtifactStore` in
+  a temporary folder for the memory backend, `FirestoreArtifactStore` of `firestore.py` on the same documents as
+  before), their status, content and pull request in the metadata of each version. The interface:
   `save_version(id?, content) -> (id, n)`, `list_versions(id)`, `get(id, n?)`, `promote(id, n) -> pull request`,
   `mark(id, n, published|rejected, commit_sha?)`, `vote(id, fingerprint)`, `report(id, fingerprint, reason)`,
   `counts()`, `voted({id: fingerprint})`. Model: an *Artifact* (id, owner?, title, published version, counters, moderation) has immutable

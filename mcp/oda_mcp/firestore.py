@@ -1,11 +1,13 @@
 """FirestoreRecords: the records of the ArtifactStore (store.py) in Firestore, through its REST API (no client library:
 kept-open HTTPS connections, keepalive.py, and the token of the runtime account, from the metadata server of Cloud Run).
+Its versions are kept by FirestoreArtifactStore, an ArtifactStore of BI Components (`bi_components.store`) on the
+same documents.
 
 Documents (database ODA_FIRESTORE_DATABASE, `opendata`, created by Terraform in unytics/terraform):
 
     artifacts/{id}                      id, title, owner?, published_version, versions, votes, reports, moderation
     artifacts/{id}/versions/{n}         n, status, content_json (drafts, proposals), content_ref, author?, created,
-                                        pr_url, commit_sha
+                                        pr_url, commit_sha; html and metadata_json when they say more than that
     artifacts/{id}/votes/{fingerprint}  created
     artifacts/{id}/reports/{fingerprint} reason, created
 
@@ -33,8 +35,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from bi_components import ArtifactStore as VersionStore
+from bi_components import ArtifactVersion
+from bi_components.store import check_id, new_id
+
 from .keepalive import Pool
-from .store import PUBLISHED, Artifact, StoreUnavailable, Version, VersionConflict, now
+from .store import PUBLISHED, Artifact, StoredVersions, StoreUnavailable, Version, VersionConflict, now, page_of
 
 API = "https://firestore.googleapis.com/v1"
 METADATA = "http://metadata.google.internal/computeMetadata/v1"
@@ -139,7 +145,7 @@ def _error(answer: Any) -> dict:
     return answer.get("error") or {} if isinstance(answer, dict) else {}
 
 
-class FirestoreRecords:
+class _Firestore:
     def __init__(self, project: str, database: str, *, token: Callable[[], str] | None = None,
                  transport: Transport = urllib_transport) -> None:
         self.root = f"projects/{project}/databases/{database}/documents"
@@ -188,13 +194,34 @@ class FirestoreRecords:
     def _count(self, artifact_id: str, field: str) -> int:
         return int(fields_of(self._get("artifacts", artifact_id)).get(field) or 0)
 
-    # --- Records ---
 
-    def add_version(self, artifact_id: str, content: dict, author: str | None, title: str) -> int:
+# The fields of a version document that hold its metadata (the rest of it is in metadata_json)
+_FIELDS = ("status", "content_ref", "pr_url", "commit_sha")
+
+
+class FirestoreArtifactStore(_Firestore, VersionStore):
+    """The versions of the artifacts, an ArtifactStore of BI Components, in artifacts/{id}/versions/{n}: the
+    documents FirestoreRecords always wrote. The metadata `content` is content_json, `status`, `content_ref`, `pr_url`
+    and `commit_sha` are fields, any other key is in metadata_json. The page of a version is artifacts/<id>/dashboard.html
+    of its content: stored apart (html) only when it is another. A version number is taken with the precondition that
+    its document does not exist, in the same commit as the counter `versions` of the artifact (and its title)."""
+
+    def _fields(self, metadata: dict) -> dict[str, Any]:
+        rest = {k: v for k, v in metadata.items() if k not in (*_FIELDS, "content")}
+        return {**{k: metadata.get(k) for k in _FIELDS if k in metadata},
+                "content_json": json.dumps(metadata["content"], ensure_ascii=False) if metadata.get("content") is not None else None,
+                "metadata_json": json.dumps(rest, ensure_ascii=False) if rest else None}
+
+    def save(self, html: str, *, title: str, artifact_id: str | None = None, author: str | None = None,
+             metadata: dict | None = None) -> ArtifactVersion:
+        artifact_id = check_id(artifact_id) if artifact_id is not None else new_id()
+        metadata = {"status": "draft", **(metadata or {})}
         for _ in range(5):
             n = self._count(artifact_id, "versions") + 1
-            version = {"n": n, "status": "draft", "content_json": json.dumps(content, ensure_ascii=False),
-                       "author": author, "created": now()}
+            created = now()
+            version = {"n": n, **{k: v for k, v in self._fields(metadata).items() if v is not None}, "author": author, "created": created}
+            if html != page_of(artifact_id, metadata.get("content")):
+                version["html"] = html
             done, _ = self._commit([
                 {"update": {"name": self._name("artifacts", artifact_id, "versions", str(n)),
                             "fields": {k: encode(v) for k, v in version.items()}},
@@ -202,22 +229,72 @@ class FirestoreRecords:
                 self._counter(artifact_id, "versions", 1, {"title": title} if title else None),
             ])
             if done:
-                return n
+                return ArtifactVersion(artifact_id, n, title, html, author,
+                                       created.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"), metadata)
         raise VersionConflict(f"{artifact_id}: could not take a version number")
 
-    def _version(self, artifact_id: str, document: dict) -> Version:
+    def _saved(self, artifact_id: str, document: dict, title: str = "") -> ArtifactVersion:
         f = fields_of(document)
-        content = json.loads(f["content_json"]) if f.get("content_json") else None
-        return Version(artifact_id, int(f["n"]), f.get("status") or "draft", content, f.get("content_ref"), f.get("author"),
-                       f.get("created") or now(), f.get("pr_url"), f.get("commit_sha"))
+        metadata: dict[str, Any] = json.loads(f["metadata_json"]) if f.get("metadata_json") else {}
+        metadata.update({k: f[k] for k in _FIELDS if f.get(k) is not None})
+        if f.get("content_json"):
+            metadata["content"] = json.loads(f["content_json"])
+        created = f.get("created")
+        created_at = created.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z") if isinstance(created, dt.datetime) else ""
+        return ArtifactVersion(artifact_id, int(f["n"]), title, f.get("html") or page_of(artifact_id, metadata.get("content")),
+                               f.get("author"), created_at, metadata)
 
-    def versions(self, artifact_id: str) -> list[Version]:
-        _, answer = self._call("GET", self._name("artifacts", artifact_id, "versions") + "?pageSize=300")
-        return sorted((self._version(artifact_id, d) for d in (answer or {}).get("documents", [])), key=lambda v: v.n)
+    def get(self, artifact_id: str, version: int | None = None) -> ArtifactVersion | None:
+        artifact = fields_of(self._get("artifacts", check_id(artifact_id)))
+        if version is None:
+            version = int(artifact.get("versions") or 0)
+        if not isinstance(version, int) or version < 1:
+            return None
+        document = self._get("artifacts", artifact_id, "versions", str(version))
+        return self._saved(artifact_id, document, artifact.get("title") or "") if document else None
 
-    def version(self, artifact_id: str, n: int) -> Version | None:
-        document = self._get("artifacts", artifact_id, "versions", str(n))
-        return self._version(artifact_id, document) if document else None
+    def versions(self, artifact_id: str) -> list[ArtifactVersion]:
+        status, answer = self._call("GET", self._name("artifacts", check_id(artifact_id), "versions") + "?pageSize=300", ok=(200, 404))
+        answer = answer if status == 200 else None  # no version: an empty collection
+        return sorted((self._saved(artifact_id, d) for d in (answer or {}).get("documents", [])), key=lambda v: v.version)
+
+    def list(self) -> list[ArtifactVersion]:
+        _, answer = self._call("GET", f"{self._name('artifacts')}?pageSize=300&mask.fieldPaths=id")
+        found = [self.get(d["name"].rsplit("/", 1)[-1]) for d in (answer or {}).get("documents", [])]
+        return sorted((v for v in found if v is not None), key=lambda v: v.created_at, reverse=True)
+
+    def update_metadata(self, artifact_id: str, version: int, changes: dict) -> ArtifactVersion:
+        current = self.get(artifact_id, version)
+        if current is None:
+            raise KeyError(f"{artifact_id} has no version {version}")
+        metadata = {k: v for k, v in {**current.metadata, **changes}.items() if v is not None}
+        values = self._fields(metadata)
+        values.update({k: None for k in _FIELDS if k in changes and changes[k] is None})
+        done, _ = self._commit([{"update": {"name": self._name("artifacts", artifact_id, "versions", str(version)),
+                                            "fields": {k: encode(v) for k, v in values.items()}},
+                                 "updateMask": {"fieldPaths": sorted(values)}, "currentDocument": {"exists": True}}])
+        if not done:
+            raise KeyError(f"{artifact_id} has no version {version}")
+        return ArtifactVersion(current.id, current.version, current.title, current.html, current.author, current.created_at, metadata)
+
+    def delete(self, artifact_id: str) -> bool:
+        """Deletes the versions (the votes and reports of the artifact stay)."""
+        versions = self.versions(artifact_id)
+        if versions:
+            self._commit([{"delete": self._name("artifacts", artifact_id, "versions", str(v.version))} for v in versions])
+        return bool(versions)
+
+
+class FirestoreRecords(_Firestore, StoredVersions):
+    def __init__(self, project: str, database: str, *, token: Callable[[], str] | None = None,
+                 transport: Transport = urllib_transport) -> None:
+        super().__init__(project, database, token=token, transport=transport)
+        self.versions_store = FirestoreArtifactStore(project, database, token=self._token, transport=transport)
+
+    # --- Records ---
+
+    def add_version(self, artifact_id: str, content: dict, author: str | None, title: str) -> int:
+        return self._save_version(artifact_id, content, author, title)
 
     def artifact(self, artifact_id: str) -> Artifact | None:
         document = self._get("artifacts", artifact_id)
@@ -232,23 +309,11 @@ class FirestoreRecords:
 
     def set_status(self, artifact_id: str, n: int, status: str, *, pr_url: str | None = None,
                    commit_sha: str | None = None) -> Version:
-        values: dict[str, Any] = {"status": status}
-        if pr_url:
-            values["pr_url"] = pr_url
-        if commit_sha:
-            values["commit_sha"] = commit_sha
+        updated = self._set_status(artifact_id, n, status, pr_url, commit_sha)
         if status == PUBLISHED:
-            values.update(content_json=None, content_ref=f"git:{commit_sha}" if commit_sha else "git")
-        writes = [{"update": {"name": self._name("artifacts", artifact_id, "versions", str(n)),
-                              "fields": {k: encode(v) for k, v in values.items()}},
-                   "updateMask": {"fieldPaths": sorted(values)}, "currentDocument": {"exists": True}}]
-        if status == PUBLISHED:
-            writes.append({"update": {"name": self._name("artifacts", artifact_id), "fields": {"published_version": encode(n)}},
-                           "updateMask": {"fieldPaths": ["published_version"]}})
-        done, _ = self._commit(writes)
-        if not done:
-            raise KeyError(f"{artifact_id} has no version {n}")
-        return self.version(artifact_id, n)  # type: ignore[return-value]
+            self._commit([{"update": {"name": self._name("artifacts", artifact_id), "fields": {"published_version": encode(n)}},
+                           "updateMask": {"fieldPaths": ["published_version"]}}])
+        return updated
 
     def vote(self, artifact_id: str, fingerprint: str, on: bool) -> tuple[bool, int]:
         doc = self._name("artifacts", artifact_id, "votes", fingerprint)
