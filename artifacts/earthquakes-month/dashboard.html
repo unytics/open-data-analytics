@@ -4,7 +4,7 @@
 </style>
 <h1>Most catalogued earthquakes are American: a detection bias</h1>
 <p class="lede">Every seismic event recorded by the USGS over the past 30 days. Dense networks in Alaska, California or Texas record micro-earthquakes that the rest of the world does not see: from magnitude 4.5, the map changes.</p>
-<p class="note">Live data: the feed is read again on every visit and updated every minute. <inline-value table="quakes" measure="count(case when region in ('Alaska', 'CA', 'California') then 1 end) / count(*)" format="pct"></inline-value> of the events are in Alaska or California.</p>
+<p class="note">Live data: the feed is read again on every visit and updated every minute. <bi-value table="quakes" measure="count(case when region in ('Alaska', 'CA', 'California') then 1 end) / count(*)" format="pct"></bi-value> of the events are in Alaska or California.</p>
 
 <source-table name="quakes" format="csv" url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.csv" date-column="day"
   columns="time, epoch_ms(epoch_ms(time))::date as day, mag, depth, place, type, net, coalesce(nullif(trim(regexp_extract(place, ',\s*([^,]+)$', 1)), ''), place) as region, case when mag >= 4.5 then 'Strong (4.5 and above)' else 'Weak' end as class">
