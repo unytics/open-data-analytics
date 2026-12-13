@@ -305,13 +305,13 @@ isolates it; the CI checks what the browser cannot:
 ## BI Components version
 
 The gallery and the MCP server use one exact version of BI Components, `BI_COMPONENTS_VERSION` in
-`scripts/catalog.py` (today 1.15.0): the Host of the site (`bi-components-host.js`, whose frames load the
+`scripts/catalog.py` (today 1.16.0): the Host of the site (`bi-components-host.js`, whose frames load the
 `bi-components.js` next to it), the pages to download and the reference the server gives models read it. Artifacts
 name no version. To move to another version, in one pull request:
 
 ```sh
-python scripts/bump_bi_components.py 1.15.0   # checks the files on jsDelivr, then rewrites the constant
-# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.15.0 (the Python package, same version)
+python scripts/bump_bi_components.py 1.16.0   # checks the files on jsDelivr, then rewrites the constant
+# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.16.0 (the Python package, same version)
 ```
 
 then run the checks of "Add an artifact" and read the changelog of BI Components.
@@ -504,7 +504,10 @@ still a pull request that goes through the review.
   call to siteverify and one Firestore commit, on HTTPS connections kept open between requests
   (`mcp/oda_mcp/keepalive.py`), with the access token of the metadata server kept until it expires; its answer has a
   `Server-Timing` header (`verify`, `store`, `total`, in ms), also written to the logs.
-- **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, meant to be reused by BI Components:
+- **ArtifactStore** (`mcp/oda_mcp/store.py`): one interface with neutral names, built on the ArtifactStore of BI
+  Components (`bi_components.store`): the versions are an ArtifactStore of the library (`FileSystemArtifactStore` in
+  a temporary folder for the memory backend, `FirestoreArtifactStore` of `firestore.py` on the same documents as
+  before), their status, content and pull request in the metadata of each version. The interface:
   `save_version(id?, content) -> (id, n)`, `list_versions(id)`, `get(id, n?)`, `promote(id, n) -> pull request`,
   `mark(id, n, published|rejected, commit_sha?)`, `vote(id, fingerprint)`, `report(id, fingerprint, reason)`,
   `counts()`, `voted({id: fingerprint})`. Model: an *Artifact* (id, owner?, title, published version, counters, moderation) has immutable

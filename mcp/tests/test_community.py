@@ -3,14 +3,18 @@ of /api/ (Turnstile simulated): no token no vote, one vote per fingerprint, repo
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
 from conftest import FakeWriter
 from starlette.testclient import TestClient
 
+from bi_components import ArtifactStore as VersionStore
+from bi_components import FileSystemArtifactStore
+
 from oda_mcp import api
-from oda_mcp.firestore import FirestoreRecords, decode, encode
+from oda_mcp.firestore import FirestoreArtifactStore, FirestoreRecords, decode, encode
 from oda_mcp.repo import Repository
 from oda_mcp.server import create_app
 from oda_mcp.store import (DRAFT, PROPOSED, PUBLISHED, CompositeStore, GitHubPublisher, MemoryRecords, StoreUnavailable,
@@ -47,6 +51,23 @@ def test_versions_are_numbered_immutable_and_proposed_as_a_pull_request():
         store.mark("x", 1, "draft")
     with pytest.raises(ValueError):
         store.promote("x", 2)  # published: not a draft any more
+
+
+def test_the_versions_are_an_artifact_store_of_bi_components(tmp_path):
+    """MemoryRecords keeps its versions in a FileSystemArtifactStore: the page is the version's HTML, the status, the
+    content and the pull request its metadata."""
+    versions = FileSystemArtifactStore(tmp_path)
+    store = CompositeStore(MemoryRecords(versions), GitHubPublisher(FakeWriter()))
+    store.save_version("x", content(1), author="someone")
+    saved = versions.get("x", 1)
+    assert (saved.html, saved.title, saved.author) == ("<p>1</p>", "X 1", "someone")
+    assert saved.metadata == {"status": DRAFT, "content": content(1)}
+    assert (tmp_path / "x" / "1.json").exists()
+    pr = store.promote("x", 1)
+    assert versions.get("x", 1).metadata["pr_url"] == pr["html_url"] and versions.get("x", 1).metadata["status"] == PROPOSED
+    store.mark("x", 1, PUBLISHED, commit_sha="abc123")
+    assert versions.get("x", 1).metadata == {"status": PUBLISHED, "pr_url": pr["html_url"], "commit_sha": "abc123", "content_ref": "git:abc123"}
+    assert isinstance(MemoryRecords().versions_store, FileSystemArtifactStore)
 
 
 def test_one_vote_per_fingerprint_which_can_be_taken_back():
@@ -121,6 +142,8 @@ class FakeFirestore:
             return 200, {"name": name, "fields": self.docs[name]}
         if method == "GET" and name.endswith("/artifacts"):
             return 200, {"documents": [{"name": k, "fields": v} for k, v in self.docs.items() if k.count("/") == 6]}
+        if method == "GET" and name.endswith("/versions"):
+            return 200, {"documents": [{"name": k, "fields": v} for k, v in self.docs.items() if k.startswith(name + "/")]}
         return 404, {"error": {"status": "NOT_FOUND", "message": "no document"}}
 
     def commit(self, writes):
@@ -171,6 +194,32 @@ def test_firestore_votes_are_one_commit_with_a_precondition():
     assert store.save_version("x", content(1)) == ("x", 1) and store.save_version("x", content(2)) == ("x", 2)
     assert store.get("x", 2).content == content(2)
     assert isinstance(store.get("x", 1), Version)
+
+
+def test_firestore_versions_are_an_artifact_store_on_the_same_documents():
+    fake = FakeFirestore()
+    records = FirestoreRecords("p", "opendata", token=lambda: "token", transport=fake)
+    assert isinstance(records.versions_store, FirestoreArtifactStore) and isinstance(records.versions_store, VersionStore)
+    store = CompositeStore(records, GitHubPublisher(FakeWriter()))
+    assert store.save_version("x", content(1), author="someone") == ("x", 1)
+    doc = fake.docs["projects/p/databases/opendata/documents/artifacts/x/versions/1"]
+    # The fields FirestoreRecords always wrote: the page is that of content_json, not stored twice
+    assert sorted(doc) == ["author", "content_json", "created", "n", "status"]
+    assert decode(doc["status"]) == DRAFT and json.loads(decode(doc["content_json"])) == content(1)
+    saved = records.versions_store.get("x")
+    assert (saved.version, saved.html, saved.title, saved.author) == (1, "<p>1</p>", "X 1", "someone")
+    pr = store.promote("x", 1)
+    assert decode(doc["pr_url"]) == pr["html_url"] and store.get("x", 1).status == PROPOSED
+    published = store.mark("x", 1, PUBLISHED, commit_sha="abc123")
+    assert published.content is None and published.content_ref == "git:abc123"
+    assert decode(doc["content_json"]) is None and decode(doc["commit_sha"]) == "abc123"
+    assert decode(fake.docs["projects/p/databases/opendata/documents/artifacts/x"]["published_version"]) == 1
+    assert store.get("x").n == 1
+    # Another page than that of its content, and metadata of another application: kept too
+    other = records.versions_store.save("<h1>x</h1>", title="Y", artifact_id="y", metadata={"note": "a"})
+    assert records.versions_store.get("y", 1).html == "<h1>x</h1>" and records.versions_store.get("y").metadata == {"status": DRAFT, "note": "a"}
+    assert other.version == 1 and records.versions_store.update_metadata("y", 1, {"note": None}).metadata == {"status": DRAFT}
+    assert records.versions_store.delete("y") and records.versions_store.versions("y") == []
 
 
 def test_firestore_voted_is_one_batch_get_of_the_vote_documents():
