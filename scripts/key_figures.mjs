@@ -3,7 +3,7 @@
 // site holds none of them until this step writes them.
 //
 // - EXTRACT runs in the frame of the artifact, once every component is settled without error (render.mjs): in the
-//   order of the page, its headings and paragraphs (with the values of their <inline-value>), the label and value of
+//   order of the page, its headings and paragraphs (with the values of their <bi-value>), the label and value of
 //   each <score-card>, the title and the summary the chart gives to screen readers (aria-label), and the first rows
 //   of each table. Only what the components show: nothing is computed here.
 // - keyFiguresHtml writes the section "Key figures" / "Chiffres clés" in the language of the page, with the date the
@@ -25,7 +25,7 @@ export function EXTRACT(maxRows) {
   function textOf(node) {
     if (node.nodeType === Node.TEXT_NODE) return node.data;
     if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || isFilter(node)) return '';
-    if (node.localName === 'inline-value') return (node.shadowRoot?.querySelector('[part="content"]') || node.shadowRoot || node).textContent || '';
+    if (node.localName === 'bi-value') return (node.shadowRoot?.querySelector('[part="content"]') || node.shadowRoot || node).textContent || '';
     if (node.shadowRoot && node.localName.includes('-')) return '';
     return [...node.childNodes].map(textOf).join('');
   }
@@ -50,7 +50,7 @@ export function EXTRACT(maxRows) {
         const summary = clean(root.querySelector('[role="img"][aria-label]').getAttribute('aria-label'))
           .replace(/,\s*total\s.*?(?=\.(?:\s|$))/g, '');
         out.push({ kind: 'chart', title: title(child, root), summary });
-      } else if (root && child.localName.includes('-') && child.localName !== 'inline-value') {
+      } else if (root && child.localName.includes('-') && child.localName !== 'bi-value') {
         const t = title(child, root);
         if (t) out.push({ kind: 'chart', title: t, summary: '' });
       } else if (BLOCKS[child.tagName]) {

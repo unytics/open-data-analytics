@@ -2,7 +2,7 @@
 .lede{max-width:72ch;font-size:16px}
 .note{font-size:13px;color:color-mix(in srgb,CanvasText 65%,transparent);max-width:90ch}
 </style>
-<h1>Sur l'autoroute, le gazole coûte <inline-value table="stations" measure="100 * (avg(case when reseau = 'Autoroute' then gazole end) - avg(case when reseau = 'Route' then gazole end))" format="dec"></inline-value> centimes de plus par litre</h1>
+<h1>Sur l'autoroute, le gazole coûte <bi-value table="stations" measure="100 * (avg(case when reseau = 'Autoroute' then gazole end) - avg(case when reseau = 'Route' then gazole end))" format="dec"></bi-value> centimes de plus par litre</h1>
 <p class="lede">Prix déclarés par les stations-service françaises, flux instantané. Quel écart entre le réseau routier et les autoroutes, et entre les régions ?</p>
 <p class="note">Données en direct : le fichier est relu à chaque visite. Les prix non mis à jour depuis 30 jours sont exclus. Prix en euros par litre.</p>
 

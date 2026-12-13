@@ -12,5 +12,5 @@ Dashboards and sources are welcome as pull requests.
   `python scripts/build_site.py` and `node scripts/render.mjs`: the `ci` check runs the same, and every artifact
   must render without a console error, a component in error or still loading, or a key figure without a number.
 - **Every figure in a title must be true** for the data the page reads. For live sources, prefer a headline
-  that stays true, or an `<inline-value>` in it.
+  that stays true, or an `<bi-value>` in it.
 - Keep pages free of personal data: no addresses, parcels or individual records.
