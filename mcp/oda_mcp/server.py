@@ -6,12 +6,15 @@ Five tools:
 - bi_components_reference (model): the tags of BI Components and the rules of a page of the gallery. A tool rather
   than a resource: a model calls a tool when it needs it, while clients only read a resource the person attaches;
   and the reference is too long (about 18,000 characters) for the instructions of the server;
-- run_queries (the dashboards of Claude artifacts, not the model): the queries of BI Components, `{id: QuerySpec}`
-  -> structuredContent {answers}, as src/connectors/claude-mcp.js of BI Components expects;
+- run_queries (the dashboards of Claude artifacts, not the model): the tool of `bi_components.mcp.create_mcp_server`,
+  on the DuckDB of the catalog (engine.DashboardEngine) with the limits engine.LIMITS: `{id: QuerySpec}` ->
+  structuredContent {answers}, as src/connectors/claude-mcp.js of BI Components expects;
 - save_artifact (model, only when the person asks): opens a pull request with the page of the gallery: a new version
   of the artifact (ArtifactStore.save_version), then proposed for review (promote: the pull request).
 
-The same service answers /api/ (api.py): the votes, reports and counts of the gallery.
+The server is the FastMCP of `create_mcp_server(tools=["run_queries"])`, with the four tools of this module added to
+it, and the limits per address as a middleware (limits.RateLimits). The same service answers /api/ (api.py): the
+votes, reports and counts of the gallery.
 
     uvicorn oda_mcp.server:app --app-dir mcp --port 8080        # http://localhost:8080/mcp
 """
@@ -25,10 +28,13 @@ import logging
 import re
 from typing import Annotated, Any
 
+from collections.abc import Sequence
+
 from bi_components import validate_dashboard
+from bi_components.mcp import create_mcp_server
 from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_http_request
-from fastmcp.tools.base import ToolResult
+from fastmcp.server.transforms import Transform
+from fastmcp.tools.base import Tool, ToolResult
 from mcp.types import Icon, TextContent, ToolAnnotations
 from pydantic import Field
 from starlette.applications import Starlette
@@ -39,10 +45,10 @@ from starlette.routing import Mount, Route
 
 from . import api, gallery
 from .config import Settings, from_env
-from .engine import Engine, Refused
+from .engine import LIMITS, DashboardEngine, Engine, Refused
 from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
-from .limits import ALL, Limiter, RateLimited, client_address
+from .limits import RateLimits
 from .origin import OriginAuth
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
 from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
@@ -63,12 +69,28 @@ def refused(message: str) -> ToolResult:
     return ToolResult(content=_text(message), is_error=True)
 
 
-def caller() -> str:
-    try:
-        request = get_http_request()
-    except RuntimeError:
-        return "local"
-    return client_address(dict(request.headers), request.client.host if request.client else None)
+# run_queries as clients have always seen it: the words of this server (the model reads data with query, not
+# query_data) and openWorldHint false (it reads the catalog only). Its input and its answers are those of the library.
+RUN_QUERIES_DESCRIPTION = """Not for the model: called by dashboards themselves (Claude artifacts written with BI Components) to compute
+their figures on catalog tables. To read data, call query. Answers each query of a batch:
+structuredContent { answers: { id: { rows, meta } | { error } } }."""
+
+
+class RunQueriesWords(Transform):
+    """The description and annotations of run_queries of this server, on the tool of `bi_components.mcp`."""
+
+    def _same(self, tool: Tool) -> Tool:
+        if tool.name != "run_queries":
+            return tool
+        return tool.model_copy(update={"description": RUN_QUERIES_DESCRIPTION,
+                                       "annotations": ToolAnnotations(readOnlyHint=True, openWorldHint=False)})
+
+    async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
+        return [self._same(tool) for tool in tools]
+
+    async def get_tool(self, name: str, call_next: Any, *, version: Any = None) -> Tool | None:
+        tool = await call_next(name, version=version)
+        return self._same(tool) if tool is not None else None
 
 
 def create_server(settings: Settings, *, repo: Repository | None = None, writer: GitHubWriter | None = None,
@@ -79,16 +101,14 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     fetcher = fetcher or Fetcher(settings.cache_dir, max_bytes=settings.max_download_bytes, timeout=settings.download_timeout_s,
                                  ttl=settings.cache_ttl_s, max_cache_bytes=settings.max_cache_bytes)
     engine = Engine(settings, repo, fetcher)
-    limiter = Limiter()
     site = settings.site_origin
 
-    def limit(kind: str, per_address: int, window_s: float, every_address: int | None = None) -> None:
-        limiter.hit(kind, caller(), per_address, window_s)
-        if every_address:
-            limiter.hit(kind, ALL, every_address, window_s)
-
-    mcp = FastMCP(SERVER_NAME, version=SERVER_VERSION, instructions=instructions(site, settings.repository), website_url=site,
-                  icons=[Icon.model_validate(icon) for icon in icons(site)])
+    # run_queries is the tool of BI Components, on the DuckDB of the catalog; the other tools are this server's
+    mcp = create_mcp_server(DashboardEngine(engine), tools=["run_queries"], limits=LIMITS, name=SERVER_NAME, version=SERVER_VERSION,
+                            instructions=instructions(site, settings.repository), website_url=site,
+                            icons=[Icon.model_validate(icon) for icon in icons(site)])
+    mcp.add_transform(RunQueriesWords())
+    mcp.add_middleware(RateLimits(settings))
     # serverInfo.title and .description: FastMCP has no argument for them, its low-level server (the MCP SDK) has
     mcp._mcp_server.title = CONNECTOR
     mcp._mcp_server.description = DESCRIPTION
@@ -99,10 +119,6 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         text: Annotated[str, Field(description="Words of the topic, place or publisher: 'CO2 emissions', 'électricité', 'earthquakes'. Empty: list the catalog")] = "",
     ) -> ToolResult:
         # The description (when to call it, the topics of the catalog) is search_sources_description of texts.py
-        try:
-            limit("search_sources", settings.search_per_minute, 60)
-        except RateLimited as error:
-            return refused(str(error))
         found = [describe_source(repo, sid, source, site) for sid, source in repo.search(text)]
         note = (f"{len(found)} source(s). Read a table with query: select ... from <table>."
                 if found else "No source of the catalog matches: look for an open dataset on the internet, then read it with query by its https URL.")
@@ -119,11 +135,8 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         most 500 rows (flagged when truncated), 30 s at most. Start with DESCRIBE or a few rows, then aggregate. Use
         it to analyse and to check figures; a dashboard does not embed these rows, it queries the data itself."""
         try:
-            limit("query", settings.query_per_minute, 60, settings.query_per_minute * 30)
-            if "://" in (sql or ""):
-                limit("download", settings.downloads_per_hour, 3600)
             result = engine.query(sql)
-        except (Refused, FetchError, RateLimited) as error:
+        except (Refused, FetchError) as error:
             return refused(f"query refused: {str(error)[:800]}")
         note = (f"{result['row_count']} row(s)" + (" (truncated: aggregate more or add a limit)" if result["truncated"] else "")
                 + f", {result['elapsed_ms']} ms.")
@@ -137,22 +150,6 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         gallery), a page to start from, the capability the artifact declares, and the catalog tables with their
         columns."""
         return reference(repo, engine.capabilities())
-
-    @mcp.tool(title="Run the queries of a dashboard", annotations=read_only)
-    def run_queries(
-        queries: Annotated[dict[str, Any], Field(description="{ id: query }: the queries of the components of a dashboard")],
-    ) -> ToolResult:
-        """Not for the model: called by dashboards themselves (Claude artifacts written with BI Components) to compute
-        their figures on catalog tables. To read data, call query. Answers each query of a batch:
-        structuredContent { answers: { id: { rows, meta } | { error } } }."""
-        try:
-            limit("run_queries", settings.run_queries_per_minute, 60, settings.run_queries_per_minute * 20)
-            answers = engine.run_queries(queries)
-        except (Refused, RateLimited) as error:
-            return refused(str(error))
-        failed = sum(1 for answer in answers.values() if "error" in answer)
-        return ToolResult(content=_text(f"{len(answers) - failed} queries answered, {failed} refused."),
-                          structured_content={"answers": answers})
 
     @mcp.tool(
         title="Publish a dashboard in the gallery (pull request)",
@@ -175,11 +172,6 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         the pull request; the maintainer can still intervene.
         Updating a gallery dashboard (artifact_id) opens a new pull request. Returns the pull request URL and the
         address the page will have once merged: give both to the person."""
-        try:
-            limit("save_artifact", settings.save_per_hour, 3600)
-            limiter.hit("save_artifact", ALL, settings.save_per_day_all, 86_400)
-        except RateLimited as error:
-            return refused(str(error))
         if writer is None or store is None:
             return refused("save_artifact is not configured on this server (no GitHub token): the page cannot be published from here. "
                            "Give the person the HTML, and the steps of README.md of github.com/" + settings.repository)

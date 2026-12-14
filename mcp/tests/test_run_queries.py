@@ -79,3 +79,52 @@ def test_the_tool_answers_structured_content(settings):
             return result.structured_content
     content = asyncio.run(main())
     assert set(content) == {"answers"} and content["answers"]["a"]["rows"][0]["country"] == "World"
+
+
+def test_run_queries_is_the_tool_of_bi_components_with_the_same_contract(settings):
+    """The tool comes from bi_components.mcp (create_mcp_server), on the DuckDB of the catalog: the same name, input,
+    annotations and answers as the tool this server had before."""
+    async def main():
+        server = create_server(settings)
+        async with Client(server) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+            tool = tools["run_queries"]
+            assert tool.annotations.read_only_hint and tool.annotations.open_world_hint is False
+            assert "call query" in tool.description and "query_data" not in tool.description
+            assert tool.input_schema["required"] == ["queries"] and tool.input_schema["properties"]["queries"]["type"] == "object"
+            refused = await client.call_tool("run_queries", {"queries": {str(i): by_country() for i in range(MAX_QUERIES + 1)}},
+                                             raise_on_error=False)
+            assert refused.is_error and "at most 100 queries" in refused.content[0].text
+            assert (await server.get_tool("run_queries")).fn.__module__ == "bi_components.mcp"
+            both = await client.call_tool("run_queries", {"queries": {"a": by_country(), "c": {"mode": "capabilities"},
+                                                                      "bad": {"mode": "table", "table": "nope", "metrics": ["count(*)"]}}})
+            return both
+    both = asyncio.run(main())
+    answers = both.structured_content["answers"]
+    assert answers["a"]["meta"]["table"] == "owid_co2" and answers["a"]["meta"]["computed_at"].endswith("Z")
+    assert "owid_co2" in answers["c"]["capabilities"]["tables"]
+    assert answers["bad"]["error"].startswith("Unknown table: nope")
+    assert both.content[0].text == "2 queries answered, 1 refused."
+
+
+def test_the_limits_per_address_are_a_middleware(settings):
+    """limits.RateLimits counts the calls of each tool before it runs; over a limit, the refusal of the tool."""
+    from dataclasses import replace
+    settings = replace(settings, search_per_minute=1, query_per_minute=1, run_queries_per_minute=1)
+
+    async def main():
+        async with Client(create_server(settings)) as client:
+            calls = [("search_sources", {"text": "co2"}), ("query", {"sql": "select 1"}), ("run_queries", {"queries": {"a": by_country()}})]
+            first = [await client.call_tool(name, args, raise_on_error=False) for name, args in calls]
+            second = [await client.call_tool(name, args, raise_on_error=False) for name, args in calls]
+            reference = await client.call_tool("bi_components_reference", {})
+            again = await client.call_tool("bi_components_reference", {})
+            return first, second, reference, again
+    first, second, reference, again = asyncio.run(main())
+    assert not any(result.is_error for result in first)
+    assert all(result.is_error for result in second)
+    texts = [result.content[0].text for result in second]
+    assert texts[0].startswith("Too many calls of search_sources from this address: try again in")
+    assert texts[1].startswith("query refused: Too many calls of query from this address")
+    assert texts[2].startswith("Too many calls of run_queries from this address")
+    assert not reference.is_error and not again.is_error, "the reference has no limit"

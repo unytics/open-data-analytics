@@ -116,3 +116,40 @@ def test_search_query_run_queries_save_artifact_then_both_renders(running, tmp_p
                              "--screenshot", str(tmp_path / "claude.png")], cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
     assert claude.returncode == 0, claude.stdout + claude.stderr
     assert '"calls"' in claude.stdout
+
+
+def claude_version(fragment: str) -> str:
+    """The Claude version of a page of the gallery, as a model writes it for run_queries: each <source-table> on a
+    mirror of the catalog becomes a <source-view> on its catalog table (its columns kept), and a <source-view> that
+    reads it (`select * from <name>`, a view may not read a view) reads the catalog table with those columns."""
+    import re
+
+    from oda_mcp.repo import table_name
+
+    tables = {}
+
+    def view(match: re.Match) -> str:
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', match.group(1)))
+        sid = re.fullmatch(r"\.\./\.\./data/([a-z0-9-]+)\.parquet", attrs["url"]).group(1)
+        tables[attrs["name"]] = select = f'select {" ".join((attrs.get("columns") or "*").split())} from {table_name(sid)}'
+        return f'<source-view name="{attrs["name"]}">{select}</source-view>'
+
+    body = re.sub(r"<source-table\b([^>]*)>\s*</source-table>", view, fragment, flags=re.S)
+    for name, select in tables.items():
+        body = re.sub(rf"(<source-view\b[^>]*>)select \* from {name}\b", lambda m: m.group(1) + select, body)
+    return page(body)
+
+
+@pytest.mark.parametrize("artifact", ["co2-emissions-world", "el-nino-2026-oni-roni"])
+def test_a_gallery_dashboard_renders_through_run_queries(running, tmp_path, artifact):
+    """A dashboard of the gallery, as a Claude artifact: every query goes to run_queries of this server (the tool of
+    bi_components.mcp) and every component draws."""
+    if not BROWSER:
+        pytest.skip("no node_modules/playwright: npm ci && npx playwright install chromium")
+    url, _ = running
+    html = tmp_path / "claude.html"
+    html.write_text(claude_version((ROOT / "artifacts" / artifact / "dashboard.html").read_text(encoding="utf-8")), encoding="utf-8")
+    claude = subprocess.run(["node", str(ROOT / "mcp" / "tests" / "claude_render.mjs"), "--html", str(html), "--mcp", url],
+                            cwd=ROOT, env={**os.environ}, capture_output=True, text=True, timeout=240)
+    assert claude.returncode == 0, claude.stdout + claude.stderr
+    assert '"calls"' in claude.stdout
