@@ -1,0 +1,14 @@
+id: electricite-prevision-7-decembre-2026
+title: 'Lundi 7 décembre 2026 : la consommation d''électricité jusqu''à 7 198 MW au-dessus de la prévision de RTE'
+description: 'Le 7 décembre 2026, jour de prix plafonds sur les marchés européens, la consommation française a dépassé
+  la prévision de la veille de RTE de 2 738 MW en moyenne et de 7 198 MW à 16 h ; les 7 et 8 décembre sont les seuls
+  jours de l''automne où la France a importé plus qu''elle n''a exporté. Données : RTE, éCO2mix national temps réel
+  (ODRÉ).'
+lang: fr
+sources:
+- eco2mix-national-realtime
+created: 2026-12-14
+tags:
+- energy
+- electricity
+- france

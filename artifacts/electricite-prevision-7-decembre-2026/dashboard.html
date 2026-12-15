@@ -1,0 +1,37 @@
+<style>
+.note{color:color-mix(in srgb,CanvasText 65%,transparent);font-size:14px}
+p{max-width:72ch}
+</style>
+<source-table name="eco2mix_national_realtime" url="https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/eco2mix-national-tr/exports/parquet" format="parquet"></source-table>
+<h1>Lundi 7 décembre, la France a consommé jusqu'à 7 198 MW de plus que prévu la veille par RTE, et elle a importé de l'électricité deux jours de suite</h1>
+<p>Le lundi 7 décembre 2026, jour où les prix de l'électricité ont touché leur plafond sur plusieurs marchés européens, la consommation française a dépassé toute la journée la prévision publiée la veille par RTE. Cette page compare, au quart d'heure puis jour par jour depuis le 1er septembre 2026, la consommation mesurée, la prévision de la veille et les échanges physiques avec les pays voisins, d'après éCO2mix (RTE). Les heures sont celles de Paris. Ces données temps réel sont provisoires : RTE les consolide ensuite.</p>
+
+<source-view name="jours" date-column="jour">select cast(date as date) as jour, avg(consommation) as conso, avg(prevision_j1) as prevision, avg(consommation - prevision_j1) as ecart, max(consommation - prevision_j1) as ecart_max, avg(ech_physiques) as echanges, max(consommation) as pointe, avg(gaz) as gaz, avg(eolien) as eolien from eco2mix_national_realtime where consommation is not null group by 1 having count(consommation) >= 92</source-view>
+
+<source-view name="quarts">select cast(date || ' ' || heure as timestamp) as instant, cast(date as date) as jour, consommation, prevision_j1, prevision_j, consommation - prevision_j1 as ecart, ech_physiques, nucleaire, hydraulique, gaz, coalesce(fioul, 0) + coalesce(charbon, 0) as fioul_charbon, eolien, solaire, bioenergies from eco2mix_national_realtime where consommation is not null and date in ('2026-12-07', '2026-12-08')</source-view>
+
+<bi-row>
+  <score-card title="Plus grand écart avec la prévision de la veille, le 7 décembre (MW, à 16 h)" table="quarts" measure="max(case when jour = '2026-12-07' then ecart end)" format="#,##0"></score-card>
+  <score-card title="Écart moyen sur la journée du 7 décembre (MW)" table="jours" measure="round(max(case when jour = '2026-12-07' then ecart end))" format="#,##0"></score-card>
+  <score-card title="Importations nettes moyennes le 8 décembre (MW)" table="jours" measure="round(max(case when jour = '2026-12-08' then echanges end))" format="#,##0"></score-card>
+</bi-row>
+
+<h2>À 16 h, la consommation mesurée (75 598 MW) dépassait de 7 198 MW la prévision de la veille (68 400 MW)</h2>
+<p>La prévision de la veille (J-1) annonçait un creux l'après-midi ; la consommation est restée proche de son niveau de midi, puis a atteint 80 971 MW à 19 h, la pointe la plus haute du 1er septembre au 13 décembre 2026. La prévision du jour même (J), corrigée en cours de journée, s'est rapprochée de la mesure.</p>
+<line-chart title="Consommation et prévisions de RTE, au quart d'heure, 7 et 8 décembre 2026 (MW)" table="quarts" by="instant" measure="max(consommation) as Consommation, max(prevision_j1) as Prévision_veille, max(prevision_j) as Prévision_jour" format="int" height="340px"></line-chart>
+
+<h2>Sur la journée, l'écart moyen atteint 2 738 MW, près de trois fois le plus fort écart moyen des autres jours de l'automne</h2>
+<p>Un écart positif signifie une consommation supérieure à la prévision de la veille. Du 1er septembre au 13 décembre 2026, hors 7 décembre, aucun jour ne dépasse 1 000 MW d'écart moyen (984 MW le 23 octobre au plus).</p>
+<bar-chart title="Écart moyen entre consommation et prévision de la veille, par jour (MW)" table="jours" by="jour" measure="round(avg(ecart)) as Écart_moyen" format="int" height="300px"></bar-chart>
+
+<h2>Les 7 et 8 décembre sont les deux seuls jours de l'automne où la France a importé plus qu'elle n'a exporté</h2>
+<p>Valeurs positives : importations nettes ; négatives : exportations nettes (moyenne des échanges physiques sur la journée). Exportatrice nette tous les autres jours du 1er septembre au 13 décembre 2026 (de 171 à 15 924 MW en moyenne sur la journée), la France est devenue importatrice nette le 7 décembre (1 097 MW en moyenne) et plus encore le 8 (4 046 MW).</p>
+<bar-chart title="Solde des échanges physiques, moyenne par jour (MW, positif = importations nettes)" table="jours" by="jour" measure="round(avg(echanges)) as Solde_importateur" format="int" height="300px"></bar-chart>
+
+<h2>Le 7 décembre, peu de vent (1 095 MW en moyenne) : le nucléaire, l'hydraulique, le gaz et les importations ont couvert la demande</h2>
+<area-chart title="Production par filière et importations nettes, au quart d'heure, 7 et 8 décembre 2026 (MW)" table="quarts" by="instant" measure="max(nucleaire) as Nucléaire, max(hydraulique) as Hydraulique, max(gaz) as Gaz, max(fioul_charbon) as Fioul_charbon, max(bioenergies) as Bioénergies, max(eolien) as Éolien, max(solaire) as Solaire, max(greatest(ech_physiques, 0)) as Importations_nettes" format="int" stacked height="360px"></area-chart>
+
+<h2>Les jours les moins bien prévus depuis le 1er septembre 2026</h2>
+<data-table title="Par jour : consommation, prévision de la veille, écarts et échanges (MW)" table="jours" by="jour" measure="round(avg(conso)) as Consommation_moyenne, round(avg(prevision)) as Prévision_veille_moyenne, round(avg(ecart)) as Écart_moyen, max(ecart_max) as Écart_max, max(pointe) as Pointe, round(avg(echanges)) as Solde_importateur, round(avg(eolien)) as Éolien_moyen" format="int, Écart_moyen:int:heatmap" sort-by="Écart_moyen desc" limit="15" download></data-table>
+
+<p class="note">Source : RTE, éCO2mix national temps réel (plateforme ODRÉ), Licence Ouverte 2.0 (<a href="https://www.etalab.gouv.fr/licence-ouverte-open-licence/">licence</a>). Données au quart d'heure depuis le 1er septembre 2026, provisoires et révisées lors de la consolidation ; le jour en cours, incomplet, est exclu des moyennes par jour. « Prévision de la veille » : prévision de consommation J-1 de RTE ; « prévision du jour » : prévision J, mise à jour en cours de journée. Échanges physiques : flux mesurés aux frontières, distincts des échanges commerciaux. La page décrit les mesures ; elle n'explique pas les causes de l'écart (météo, brouillard, production solaire diffuse) et ne porte aucun jugement sur les prévisions.</p>
