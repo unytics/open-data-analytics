@@ -15,7 +15,7 @@ from bi_components import FileSystemArtifactStore
 
 from oda_mcp import api
 from oda_mcp.firestore import FirestoreArtifactStore, FirestoreRecords, decode, encode
-from oda_mcp.repo import Repository
+from oda_mcp.repo import BI_COMPONENTS_VERSION, Repository
 from oda_mcp.server import create_app
 from oda_mcp.store import (DRAFT, PROPOSED, PUBLISHED, CompositeStore, GitHubPublisher, MemoryRecords, StoreUnavailable,
                            Version)
@@ -61,12 +61,14 @@ def test_the_versions_are_an_artifact_store_of_bi_components(tmp_path):
     store.save_version("x", content(1), author="someone")
     saved = versions.get("x", 1)
     assert (saved.html, saved.title, saved.author) == ("<p>1</p>", "X 1", "someone")
-    assert saved.metadata == {"status": DRAFT, "content": content(1)}
+    # BI Components (1.17.0+) records the version of its library with each version
+    assert saved.metadata == {"status": DRAFT, "content": content(1), "library_version": BI_COMPONENTS_VERSION}
     assert (tmp_path / "x" / "1.json").exists()
     pr = store.promote("x", 1)
     assert versions.get("x", 1).metadata["pr_url"] == pr["html_url"] and versions.get("x", 1).metadata["status"] == PROPOSED
     store.mark("x", 1, PUBLISHED, commit_sha="abc123")
-    assert versions.get("x", 1).metadata == {"status": PUBLISHED, "pr_url": pr["html_url"], "commit_sha": "abc123", "content_ref": "git:abc123"}
+    assert versions.get("x", 1).metadata == {"status": PUBLISHED, "pr_url": pr["html_url"], "commit_sha": "abc123", "content_ref": "git:abc123",
+                                             "library_version": BI_COMPONENTS_VERSION}
     assert isinstance(MemoryRecords().versions_store, FileSystemArtifactStore)
 
 

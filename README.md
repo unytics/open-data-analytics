@@ -310,8 +310,8 @@ The gallery and the MCP server use one exact version of BI Components, `BI_COMPO
 name no version. To move to another version, in one pull request:
 
 ```sh
-python scripts/bump_bi_components.py 1.16.0   # checks the files on jsDelivr, then rewrites the constant
-# then mcp/requirements.txt: bi-components[yaml,sqlglot]==1.16.0 (the Python package, same version)
+python scripts/bump_bi_components.py 1.17.0   # checks the files on jsDelivr, then rewrites the constant
+# then mcp/requirements.txt: bi-components[mcp,yaml,sqlglot]==1.17.0 (the Python package, same version)
 ```
 
 then run the checks of "Add an artifact" and read the changelog of BI Components.
@@ -338,10 +338,11 @@ is redeployed after each merge that changes them.
 | `search_sources(text)` | Searches the catalog: id, table name (`owid-co2` → table `owid_co2`), columns, licence, attribution, the dashboards that use it. |
 | `query(sql)` | One DuckDB `SELECT` on the server, over the tables of the catalog (by table name) and over public https files (`read_csv_auto('https://...')`, `read_parquet`, `read_json_auto`). Gives at most 500 rows to the model. |
 | `bi_components_reference()` | The reference of the BI Components tags for this server (from the Python package of the same version), the rules of a page of the gallery, a page to start from, and the tables with their columns. A tool, not a resource: clients do not all read resources, and it is too long for the instructions of the server. |
-| `run_queries(queries)` | The query contract of BI Components (`claude-mcp` connector): a dashboard drawn as a Claude artifact, with no source tag, calls it to compute its figures on the catalog. Checked with the Python package (`validate_spec`, `compile_sql`, views). |
+| `run_queries(queries)` | The query contract of BI Components (`claude-mcp` connector): a dashboard drawn as a Claude artifact, with no source tag, calls it to compute its figures on the catalog. The tool of the Python package (`bi_components.mcp.create_mcp_server`, `tools=["run_queries"]`), on the DuckDB of the catalog (`DashboardEngine` of `mcp/oda_mcp/engine.py`), with its `ToolLimits`; checked with `validate_spec`, `compile_sql` and views. |
 | `save_artifact(...)` | Takes the whole page Claude wrote, extracts its fragment (the content of `<body>`, the `<style>` and inline scripts of `<head>`; no script file), adds the `<source-table>` elements of the catalog, checks it with the rules of the gallery (`check_artifact` of `scripts/validate.py`, and `validate_dashboard`), creates the branch `artifact/<id>-<hash7>`, commits `dashboard.html`, `meta.yaml` and any new `sources/<id>.yaml`, and opens a pull request. It never merges. Answers the address of the pull request and the future address of the page. |
 
-The server presents itself as **Open Data Analytics** (`serverInfo`: name `open-data-analytics`, title, version,
+The server is the FastMCP that `create_mcp_server` of BI Components returns, with the four other tools added to it
+(`mcp/oda_mcp/server.py`). The server presents itself as **Open Data Analytics** (`serverInfo`: name `open-data-analytics`, title, version,
 description, `websiteUrl` https://opendata.unytics.io, and `icons`: `favicon.svg` and `apple-touch-icon.png` of the
 site). Its instructions (`mcp/oda_mcp/texts.py`) give the model the whole path: the catalog first, then the internet
 for an open dataset; analyse with `query`; answer in the conversation itself; build a live dashboard as a Claude
@@ -368,7 +369,8 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
   temporary directory; 30 s per query (interrupted); 500 rows and 100,000 characters per result for `query`,
   2,000 rows per answer of `run_queries`. Server paths never appear in an answer.
 - **Calls** per client address (the one Cloudflare saw), per instance: `query` 20 per minute, `run_queries` 120,
-  `search_sources` 60, `save_artifact` 5 per hour and 50 per day for everyone together.
+  `search_sources` 60, `save_artifact` 5 per hour and 50 per day for everyone together. Counted by a middleware of
+  FastMCP before the tool runs (`RateLimits` of `mcp/oda_mcp/limits.py`).
 - **GitHub**: a token limited to this repository (contents and pull requests), read from Secret Manager, never
   logged or returned; `save_artifact` writes only to `artifact/*` branches and opens pull requests: no code path
   merges or writes to `main`. `GitHubWriter.from_app` (a GitHub App instead of a token) is the planned

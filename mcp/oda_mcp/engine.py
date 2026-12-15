@@ -1,4 +1,5 @@
-"""DuckDB on the server: `query` for the model, `run_queries` for the dashboards of Claude artifacts.
+"""DuckDB on the server: `query` for the model, `run_queries` (of `bi_components.mcp`, through DashboardEngine) for the
+dashboards of Claude artifacts.
 
 Every query runs in a DuckDB of its own, in memory, that can read nothing but the local files it is given:
 
@@ -25,9 +26,10 @@ from typing import Any
 
 import duckdb
 import sqlglot
-from bi_components import QueryError, answer_batch, capabilities, compile_sql, validate_spec
-from bi_components.batch import plain
+from bi_components import QueryError, capabilities, compile_sql, validate_spec
+from bi_components.batch import answer_queries, plain
 from bi_components.contract import is_capabilities_query
+from bi_components.mcp import ToolLimits
 from bi_components.views import ViewRegistry, duckdb_describe, views_engine
 from sqlglot.tokens import TokenType
 
@@ -35,11 +37,10 @@ from .config import Settings
 from .fetch import Fetcher, FetchError
 from .repo import Repository, table_name
 
-# The answers of run_queries: as the example server of BI Components (docs/examples/server/tools.py)
-MAX_ROWS = 2000
-MAX_ANSWER_BYTES = 256 * 1024
-MAX_BATCH_BYTES = 1024 * 1024
-MAX_QUERIES = 100
+# The answers of run_queries (bi_components.mcp): rows, bytes of an answer and of a batch, queries of a batch. The
+# rows and the time of `query` are in Settings (max_query_rows, query_timeout_s: 500 rows, 30 s)
+LIMITS = ToolLimits(max_rows=2000, max_bytes=256 * 1024, max_batch_bytes=1024 * 1024, max_queries=100)
+MAX_QUERIES = LIMITS.max_queries
 MAX_SQL = 20_000
 READERS = {
     "parquet": "read_parquet('{path}')",
@@ -53,10 +54,6 @@ FIRST_WORDS = {"select", "with", "from", "describe", "summarize", "pivot", "unpi
 
 class Refused(ValueError):
     """A query refused: its message is for the model or the page."""
-
-
-def now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 class Engine:
@@ -255,75 +252,43 @@ class Engine:
         return found
 
     def run_queries(self, queries: Any) -> dict[str, dict]:
-        """`{id: QuerySpec}` -> `{id: {rows, meta} | {error}}`, as <source-api> and the Claude connector of BI
-        Components expect. Table-mode queries only: on a table of the catalog, or on a <source-view> of the page
-        (its SQL comes with the query, checked at each run by check_view: one SELECT on tables of the catalog)."""
-        if not isinstance(queries, dict) or len(queries) > MAX_QUERIES:
-            raise Refused(f"queries is an object of at most {MAX_QUERIES} queries: {{id: query}}.")
-        needed: set[str] = set()
-        for spec in queries.values():
-            needed |= self._tables_of(spec)
-        loaded: dict[str, str] = {}
-        failures: dict[str, str] = {}
-        for sid in sorted(needed):
-            try:
-                self.table_file(sid)
-                loaded[sid] = sid
-            except Refused as error:
-                failures[sid] = str(error)
-        con = self.sandbox(sorted(loaded))
-        registry_tables = {table: (self.columns(sid) if sid in loaded else [c["name"] for c in self.repo.sources[sid].get("columns") or []])
-                           for table, sid in self.repo.tables.items()}
-        registry = ViewRegistry(registry_tables, secret=self._secret, describe=duckdb_describe(con))
-        views = views_engine(_NoNamedMeasures(), con, registry, max_limit=MAX_ROWS + 1)
-        computed_at = now()
-
-        def resolve(spec: Any) -> dict:
-            if is_capabilities_query(spec):
-                return {"capabilities": self.capabilities()}
-            for sid in self._tables_of(spec):
-                if sid in failures:
-                    raise Refused(failures[sid])
-            if not isinstance(spec, dict) or spec.get("mode") != "table":
-                raise Refused('This server answers table-mode queries only: table="<table of the catalog>" or a <source-view>.')
-            timer = threading.Timer(self.settings.query_timeout_s, con.interrupt)
-            timer.start()
-            try:
-                if "view" in spec:
-                    answer = views.query(spec)
-                else:
-                    answer = self._table_query(con, spec, loaded)
-            except duckdb.InterruptException:
-                raise Refused(f"The query took more than {self.settings.query_timeout_s} s.") from None
-            except duckdb.Error as error:
-                raise Refused(self._clean(error)) from None
-            finally:
-                timer.cancel()
-            return answer
-
+        """`{id: QuerySpec}` -> `{id: {rows, meta} | {error}}`: the batch as run_queries of `bi_components.mcp` answers
+        it (`answer_queries` with `LIMITS`), for the tests and the local tools."""
         try:
-            answers = answer_batch(queries, resolve, max_queries=MAX_QUERIES)["answers"]
-        finally:
-            con.close()
-        size = 0
-        for name, answer in answers.items():
-            if "rows" not in answer:
-                continue
-            answer["meta"] = {**answer.get("meta", {}), "computed_at": computed_at}
-            if len(answer["rows"]) > MAX_ROWS:
-                answers[name] = {"error": f"The result has more than {MAX_ROWS} rows: aggregate more (fewer dimensions, a coarser time, a limit)."}
-                continue
-            weight = len(json.dumps(answer, ensure_ascii=False, default=str))
-            if weight > MAX_ANSWER_BYTES:
-                answers[name] = {"error": f"The result is more than {MAX_ANSWER_BYTES // 1024} KB: aggregate more, or ask for fewer columns."}
-            elif size + weight > MAX_BATCH_BYTES:
-                answers[name] = {"error": f"The answers of this batch are more than {MAX_BATCH_BYTES // 1024} KB: fewer components, or more aggregated figures."}
-            else:
-                size += weight
-        return answers
+            return answer_queries(queries, self.answer, limits=LIMITS)
+        except ValueError as error:
+            raise Refused(str(error)) from None
 
-    def _table_query(self, con: duckdb.DuckDBPyConnection, payload: dict, loaded: dict[str, str]) -> dict:
-        spec = validate_spec(payload, max_limit=MAX_ROWS + 1)
+    def answer(self, spec: Any) -> dict:
+        """One query of a dashboard -> `{rows, meta}`; raises Refused (a ValueError) to refuse it. Table-mode queries
+        only: on a table of the catalog, or on a <source-view> of the page (its SQL comes with the query, checked at
+        each run by check_view: one SELECT on tables of the catalog). Each query runs in a DuckDB of its own, with
+        the tables it reads only, interrupted after query_timeout_s."""
+        if is_capabilities_query(spec):
+            return {"capabilities": self.capabilities()}
+        if not isinstance(spec, dict) or spec.get("mode") != "table":
+            raise Refused('This server answers table-mode queries only: table="<table of the catalog>" or a <source-view>.')
+        sids = sorted(self._tables_of(spec))
+        con = self.sandbox(sids)  # table_file raises Refused when a source cannot be read now
+        timer = threading.Timer(self.settings.query_timeout_s, con.interrupt)
+        timer.start()
+        try:
+            if "view" in spec:
+                tables = {table: (self.columns(sid) if sid in sids else [c["name"] for c in self.repo.sources[sid].get("columns") or []])
+                          for table, sid in self.repo.tables.items()}
+                registry = ViewRegistry(tables, secret=self._secret, describe=duckdb_describe(con))
+                return views_engine(_NoNamedMeasures(), con, registry, max_limit=LIMITS.max_rows + 1).query(spec)
+            return self._table_query(con, spec, set(sids))
+        except duckdb.InterruptException:
+            raise Refused(f"The query took more than {self.settings.query_timeout_s} s.") from None
+        except duckdb.Error as error:
+            raise Refused(self._clean(error)) from None
+        finally:
+            timer.cancel()
+            con.close()
+
+    def _table_query(self, con: duckdb.DuckDBPyConnection, payload: dict, loaded: set[str]) -> dict:
+        spec = validate_spec(payload, max_limit=LIMITS.max_rows + 1)
         table = spec["table"]
         sid = self.repo.tables.get(table)
         if sid is None or sid not in loaded:
@@ -332,8 +297,22 @@ class Engine:
         sql = compile_sql(spec, tables={table: self.columns(sid)}, check="ast")
         cursor = con.execute(sql)
         names = [column[0] for column in cursor.description]
-        rows = [dict(zip(names, (plain(value) for value in row))) for row in cursor.fetchmany(MAX_ROWS + 1)]
+        rows = [dict(zip(names, (plain(value) for value in row))) for row in cursor.fetchmany(LIMITS.max_rows + 1)]
         return {"rows": rows, "meta": {"certified": False, "table": table}}
+
+
+class DashboardEngine:
+    """The engine run_queries of `bi_components.mcp` answers with: `query(spec, rights)` and `capabilities`, on the
+    DuckDB of the catalog (`Engine.answer`). Every query reads open data: no rights."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+
+    def capabilities(self) -> dict[str, Any]:
+        return self.engine.capabilities()
+
+    def query(self, spec: Any, rights: Any = None) -> dict:
+        return self.engine.answer(spec)
 
 
 class _NoNamedMeasures:

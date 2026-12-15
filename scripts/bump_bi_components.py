@@ -53,8 +53,8 @@ def main() -> int:
     CATALOG.write_text(text.replace(f'BI_COMPONENTS_VERSION = "{old}"', f'BI_COMPONENTS_VERSION = "{new}"'), encoding="utf-8")
     print(f"bi-components {old} -> {new}: scripts/catalog.py")
     req = ROOT / "mcp" / "requirements.txt"
-    if req.exists() and f"bi-components[yaml,sqlglot]=={new}" not in req.read_text(encoding="utf-8"):
-        print(f"Remember mcp/requirements.txt: bi-components[yaml,sqlglot]=={new} once it is on PyPI.")
+    if req.exists() and f"bi-components[mcp,yaml,sqlglot]=={new}" not in req.read_text(encoding="utf-8"):
+        print(f"Remember mcp/requirements.txt: bi-components[mcp,yaml,sqlglot]=={new} once it is on PyPI.")
     return 0
 
 
