@@ -30,7 +30,7 @@ from typing import Annotated, Any
 
 from collections.abc import Sequence
 
-from bi_components import validate_dashboard
+from bi_components import Artifact
 from bi_components.mcp import create_mcp_server
 from fastmcp import FastMCP
 from fastmcp.server.transforms import Transform
@@ -104,7 +104,9 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     site = settings.site_origin
 
     # run_queries is the tool of BI Components, on the DuckDB of the catalog; the other tools are this server's
-    mcp = create_mcp_server(DashboardEngine(engine), tools=["run_queries"], limits=LIMITS, name=SERVER_NAME, version=SERVER_VERSION,
+    # Open data: no rights, every row (rights=lambda: None); DashboardEngine refuses any right it would be given
+    mcp = create_mcp_server(DashboardEngine(engine), rights=lambda: None, tools=["run_queries"], limits=LIMITS,
+                            name=SERVER_NAME, version=SERVER_VERSION,
                             instructions=instructions(site, settings.repository), website_url=site,
                             icons=[Icon.model_validate(icon) for icon in icons(site)])
     mcp.add_transform(RunQueriesWords())
@@ -263,7 +265,7 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
     page = gallery.gallery_fragment(html, every, sids)
     errors = check_artifact(aid, meta, page, every)
     # The queries of the page as the server will answer them in Claude: the same checks as BI Components
-    checked = validate_dashboard(html, setup="sandbox", capabilities=engine.capabilities(added))
+    checked = Artifact(html=html).validate(setup="sandbox", capabilities=engine.capabilities(added))
     errors += [f"line {e.get('line')}: {e['message']}" if e.get("line") else e["message"] for e in checked["errors"]]
     if errors:
         raise ValueError("\n".join(errors))

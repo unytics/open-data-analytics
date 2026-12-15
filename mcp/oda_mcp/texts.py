@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from bi_components import components_reference
+from typing import Any
 
-from .repo import BI_COMPONENTS_SCRIPT, BI_COMPONENTS_VERSION, Repository, table_name
+from bi_components import Engine, QueryError
+
+from .repo import BI_COMPONENTS_SCRIPT, Repository, table_name
 
 # The identity of the server (serverInfo of initialize). CONNECTOR is also the name to give the connector in Claude.
 SERVER_NAME = "open-data-analytics"
@@ -122,11 +124,25 @@ Rules (checked by save_artifact and by the CI of the gallery, which renders the 
 """
 
 
+class _Accepted(Engine):
+    """What the reference of the tags leaves in: table mode on the views of a page (the tables of the catalog are read
+    as views, no source tag). It answers no query: only its `reference` is read."""
+
+    def __init__(self, capabilities: dict) -> None:
+        self._capabilities = capabilities
+
+    def capabilities(self) -> dict[str, Any]:
+        return self._capabilities
+
+    def query(self, spec: Any, *, rights: Any, options: dict | None = None) -> dict:
+        raise QueryError("The reference answers no query.")
+
+
 def reference(repo: Repository, capabilities: dict) -> str:
     tables = capabilities.get("tables", {})
     caps = {"modes": ["table"], "views": capabilities.get("views")}
     parts = [
-        components_reference(capabilities=caps, setup="sandbox", version=BI_COMPONENTS_VERSION).rstrip(),
+        _Accepted(caps).reference(setup="sandbox").rstrip(),
         RULES.format(script=BI_COMPONENTS_SCRIPT, connector=CONNECTOR).rstrip(),
         "## The tables of the catalog (search_sources gives their descriptions, licences and units)",
         "",

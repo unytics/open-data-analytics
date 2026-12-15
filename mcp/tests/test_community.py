@@ -10,6 +10,7 @@ import pytest
 from conftest import FakeWriter
 from starlette.testclient import TestClient
 
+from bi_components import Artifact as BIArtifact
 from bi_components import ArtifactStore as VersionStore
 from bi_components import FileSystemArtifactStore
 
@@ -205,8 +206,10 @@ def test_firestore_versions_are_an_artifact_store_on_the_same_documents():
     store = CompositeStore(records, GitHubPublisher(FakeWriter()))
     assert store.save_version("x", content(1), author="someone") == ("x", 1)
     doc = fake.docs["projects/p/databases/opendata/documents/artifacts/x/versions/1"]
-    # The fields FirestoreRecords always wrote: the page is that of content_json, not stored twice
-    assert sorted(doc) == ["author", "content_json", "created", "n", "status"]
+    # The fields FirestoreRecords always wrote, with the title of the version and the version of the library BI
+    # Components records (metadata_json): the page is that of content_json, not stored twice
+    assert sorted(doc) == ["author", "content_json", "created", "metadata_json", "n", "status", "title"]
+    assert json.loads(decode(doc["metadata_json"])) == {"library_version": BI_COMPONENTS_VERSION}
     assert decode(doc["status"]) == DRAFT and json.loads(decode(doc["content_json"])) == content(1)
     saved = records.versions_store.get("x")
     assert (saved.version, saved.html, saved.title, saved.author) == (1, "<p>1</p>", "X 1", "someone")
@@ -218,9 +221,15 @@ def test_firestore_versions_are_an_artifact_store_on_the_same_documents():
     assert decode(fake.docs["projects/p/databases/opendata/documents/artifacts/x"]["published_version"]) == 1
     assert store.get("x").n == 1
     # Another page than that of its content, and metadata of another application: kept too
-    other = records.versions_store.save("<h1>x</h1>", title="Y", artifact_id="y", metadata={"note": "a"})
-    assert records.versions_store.get("y", 1).html == "<h1>x</h1>" and records.versions_store.get("y").metadata == {"status": DRAFT, "note": "a"}
-    assert other.version == 1 and records.versions_store.update_metadata("y", 1, {"note": None}).metadata == {"status": DRAFT}
+    other = records.versions_store.save(BIArtifact(html="<h1>x</h1>", title="Y", id="y", metadata={"status": DRAFT, "note": "a"}))
+    library = {"library_version": BI_COMPONENTS_VERSION}
+    assert records.versions_store.get("y", 1).html == "<h1>x</h1>" and records.versions_store.get("y").metadata == {"status": DRAFT, "note": "a", **library}
+    assert other.version == 1 and records.versions_store.update_metadata("y", 1, {"note": None}).metadata == {"status": DRAFT, **library}
+    assert records.versions_store.get("y", 1).metadata == {"status": DRAFT, **library} and records.versions_store.get("y", 1).title == "Y"
+    # A version written before its title was kept with it: the title of the artifact
+    del fake.docs["projects/p/databases/opendata/documents/artifacts/y/versions/1"]["title"]
+    assert records.versions_store.get("y", 1).title == "Y"
+    assert {summary.id: summary.version for summary in records.versions_store.list()} == {"x": 1, "y": 1}
     assert records.versions_store.delete("y") and records.versions_store.versions("y") == []
 
 
