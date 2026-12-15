@@ -13,10 +13,11 @@ from starlette.testclient import TestClient
 from bi_components import Artifact as BIArtifact
 from bi_components import ArtifactStore as VersionStore
 from bi_components import FileSystemArtifactStore
+from bi_components import __version__ as LIBRARY_VERSION
 
 from oda_mcp import api
 from oda_mcp.firestore import FirestoreArtifactStore, FirestoreRecords, decode, encode
-from oda_mcp.repo import BI_COMPONENTS_VERSION, Repository
+from oda_mcp.repo import Repository
 from oda_mcp.server import create_app
 from oda_mcp.store import (DRAFT, PROPOSED, PUBLISHED, CompositeStore, GitHubPublisher, MemoryRecords, StoreUnavailable,
                            Version)
@@ -62,14 +63,15 @@ def test_the_versions_are_an_artifact_store_of_bi_components(tmp_path):
     store.save_version("x", content(1), author="someone")
     saved = versions.get("x", 1)
     assert (saved.html, saved.title, saved.author) == ("<p>1</p>", "X 1", "someone")
-    # BI Components (1.17.0+) records the version of its library with each version
-    assert saved.metadata == {"status": DRAFT, "content": content(1), "library_version": BI_COMPONENTS_VERSION}
+    # BI Components (1.17.0+) records the version of its library with each version: that of the Python package
+    # installed (mcp/requirements.txt), not BI_COMPONENTS_VERSION, the version the site loads from jsDelivr
+    assert saved.metadata == {"status": DRAFT, "content": content(1), "library_version": LIBRARY_VERSION}
     assert (tmp_path / "x" / "1.json").exists()
     pr = store.promote("x", 1)
     assert versions.get("x", 1).metadata["pr_url"] == pr["html_url"] and versions.get("x", 1).metadata["status"] == PROPOSED
     store.mark("x", 1, PUBLISHED, commit_sha="abc123")
     assert versions.get("x", 1).metadata == {"status": PUBLISHED, "pr_url": pr["html_url"], "commit_sha": "abc123", "content_ref": "git:abc123",
-                                             "library_version": BI_COMPONENTS_VERSION}
+                                             "library_version": LIBRARY_VERSION}
     assert isinstance(MemoryRecords().versions_store, FileSystemArtifactStore)
 
 
@@ -209,7 +211,7 @@ def test_firestore_versions_are_an_artifact_store_on_the_same_documents():
     # The fields FirestoreRecords always wrote, with the title of the version and the version of the library BI
     # Components records (metadata_json): the page is that of content_json, not stored twice
     assert sorted(doc) == ["author", "content_json", "created", "metadata_json", "n", "status", "title"]
-    assert json.loads(decode(doc["metadata_json"])) == {"library_version": BI_COMPONENTS_VERSION}
+    assert json.loads(decode(doc["metadata_json"])) == {"library_version": LIBRARY_VERSION}
     assert decode(doc["status"]) == DRAFT and json.loads(decode(doc["content_json"])) == content(1)
     saved = records.versions_store.get("x")
     assert (saved.version, saved.html, saved.title, saved.author) == (1, "<p>1</p>", "X 1", "someone")
@@ -222,7 +224,7 @@ def test_firestore_versions_are_an_artifact_store_on_the_same_documents():
     assert store.get("x").n == 1
     # Another page than that of its content, and metadata of another application: kept too
     other = records.versions_store.save(BIArtifact(html="<h1>x</h1>", title="Y", id="y", metadata={"status": DRAFT, "note": "a"}))
-    library = {"library_version": BI_COMPONENTS_VERSION}
+    library = {"library_version": LIBRARY_VERSION}
     assert records.versions_store.get("y", 1).html == "<h1>x</h1>" and records.versions_store.get("y").metadata == {"status": DRAFT, "note": "a", **library}
     assert other.version == 1 and records.versions_store.update_metadata("y", 1, {"note": None}).metadata == {"status": DRAFT, **library}
     assert records.versions_store.get("y", 1).metadata == {"status": DRAFT, **library} and records.versions_store.get("y", 1).title == "Y"
