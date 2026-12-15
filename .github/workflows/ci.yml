@@ -102,8 +102,8 @@ jobs:
             sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
             npx playwright install-deps chromium
           fi
+      # In both scopes: the tests of the gallery (tests/test_build.py) import oda_mcp.store, which needs bi_components.
       - name: Install (MCP server)
-        if: steps.scope.outputs.scope == 'full'
         run: pip install -r mcp/requirements.txt
       # test_repository_is_valid is the validation above: with needs-mirror, the step above already ran it
       - name: Tests
