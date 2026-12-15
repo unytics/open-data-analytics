@@ -6,8 +6,8 @@ duckdb==2.0.1
 pyyaml==6.0.3
 sqlglot==30.40.0
 # The Python package of BI Components: the MCP server (bi_components.mcp, its run_queries; the extra mcp needs the
-# FastMCP pinned above), validate_spec, compile_sql, views (check_view), validate_dashboard, the reference of the
-# tags, and the ArtifactStore of the versions (bi_components.store). Same exact version as BI_COMPONENTS_VERSION (scripts/catalog.py):
-# scripts/bump_bi_components.py reminds it.
-bi-components[mcp,yaml,sqlglot]==1.17.0
+# FastMCP pinned above), the Engine of run_queries, sanitize_spec, compile_sql, views (ViewRegistry), Artifact.validate,
+# the reference of the tags, and the ArtifactStore of the versions (bi_components.store). Same exact version as
+# BI_COMPONENTS_VERSION (scripts/catalog.py): scripts/bump_bi_components.py reminds it.
+bi-components[mcp,yaml,sqlglot]==1.18.0
 pytest==9.1.1

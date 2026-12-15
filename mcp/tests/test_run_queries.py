@@ -16,8 +16,8 @@ def engine(settings, net):
 
 
 def by_country(**more):
-    metric = "max(case when year = 2025 then co2 end)"
-    return {"mode": "table", "table": "owid_co2", "metrics": [metric], "dimensions": ["country"], "sort_by": metric,
+    measure = "max(case when year = 2025 then co2 end)"
+    return {"mode": "table", "table": "owid_co2", "measures": [measure], "dimensions": ["country"], "sort_by": measure,
             "sort_ascending": False, "limit": 3, **more}
 
 
@@ -31,29 +31,51 @@ def test_a_query_on_a_table_of_the_catalog(engine):
 def test_a_query_on_a_source_view_of_the_page(engine):
     view = {"sql": "select *, make_date(year::int, 1, 1) as date from owid_co2 where country = 'France'", "date_column": "date"}
     answers = engine.run_queries({
-        "trend": {"mode": "table", "table": "france", "metrics": ["max(co2)"], "date_granularity": "year",
+        "trend": {"mode": "table", "table": "france", "measures": ["max(co2)"], "date_granularity": "year",
                   "date_range": ["2020-01-01", "2022-12-31"], "view": view},
-        "card": {"mode": "table", "table": "france", "metrics": ["max(case when year = 2025 then co2 end)"], "view": view},
+        "card": {"mode": "table", "table": "france", "measures": ["max(case when year = 2025 then co2 end)"], "view": view},
     })
     assert [row["date"][:4] for row in answers["trend"]["rows"]] == ["2020", "2021", "2022"]
     assert answers["card"]["rows"][0]["max(case when year = 2025 then co2 end)"] > 100
 
 
 @pytest.mark.parametrize("spec, message", [
-    ({"mode": "table", "table": "nope", "metrics": ["count(*)"]}, "Unknown table"),
-    ({"mode": "table", "table": "owid_co2", "metrics": ["count(*)"], "where": "1=1"}, "where"),
-    ({"mode": "table", "table": "owid_co2", "metrics": ["read_csv('/etc/passwd')"]}, ""),
-    ({"mode": "table", "table": "owid_co2", "metrics": ["sum(nope)"]}, "nope"),
-    ({"mode": "table", "table": "v", "metrics": ["count(*)"], "view": {"sql": "select * from read_csv('/etc/passwd')"}}, ""),
-    ({"mode": "table", "table": "v", "metrics": ["count(*)"], "view": {"sql": "select * from secret_table"}}, "secret_table"),
-    ({"mode": "table", "table": "v", "metrics": ["count(*)"], "view": {"sql": "delete from owid_co2"}}, ""),
-    ({"mode": "semantic", "metrics": ["revenue"]}, "table-mode queries only"),
-    ({"mode": "table", "table": "owid_co2", "metrics": ["max(co2) filter (where year = 2025)"]}, "filter"),
+    ({"mode": "table", "table": "nope", "measures": ["count(*)"]}, "Unknown table"),
+    ({"mode": "table", "table": "owid_co2", "measures": ["count(*)"], "where": "1=1"}, "where"),
+    ({"mode": "table", "table": "owid_co2", "measures": ["read_csv('/etc/passwd')"]}, ""),
+    ({"mode": "table", "table": "owid_co2", "measures": ["sum(nope)"]}, "nope"),
+    ({"mode": "table", "table": "v", "measures": ["count(*)"], "view": {"sql": "select * from read_csv('/etc/passwd')"}}, ""),
+    ({"mode": "table", "table": "v", "measures": ["count(*)"], "view": {"sql": "select * from secret_table"}}, "secret_table"),
+    ({"mode": "table", "table": "v", "measures": ["count(*)"], "view": {"sql": "delete from owid_co2"}}, ""),
+    ({"mode": "semantic", "measures": ["revenue"]}, "table-mode queries only"),
+    ({"mode": "table", "table": "owid_co2", "measures": ["max(co2) filter (where year = 2025)"]}, "filter"),
 ])
 def test_refused_queries_do_not_refuse_the_others(engine, spec, message):
     answers = engine.run_queries({"bad": spec, "good": by_country()})
     assert "error" in answers["bad"] and message in answers["bad"]["error"]
     assert answers["good"]["rows"]
+
+
+def test_a_dashboard_written_for_bi_components_1_17_still_runs(engine):
+    """A Claude artifact keeps the version of the library its script line names: one written before BI Components
+    1.18.0 sends "metrics". run_queries is a contract with published dashboards: the same answers as with "measures"."""
+    legacy = {key if key != "measures" else "metrics": value for key, value in by_country().items()}
+    view = {"sql": "select * from owid_co2 where country = 'France'"}
+    answers = engine.run_queries({"legacy": legacy, "now": by_country(),
+                                  "view": {"mode": "table", "table": "france", "metrics": ["max(co2)"], "view": view}})
+    assert answers["legacy"]["rows"] == answers["now"]["rows"]
+    assert answers["view"]["rows"][0]["max(co2)"] > 100
+    # Only when "measures" is absent: a query that says both is a query of 1.18.0, its "metrics" an unknown field
+    both = engine.run_queries({"both": {**by_country(), "metrics": ["count(*)"]}})["both"]
+    assert both["rows"] == answers["now"]["rows"]
+
+
+def test_rights_are_refused_never_ignored(engine):
+    from oda_mcp.engine import DashboardEngine
+    dashboards = DashboardEngine(engine)
+    assert dashboards.answer({"a": by_country()}, rights=None)["answers"]["a"]["rows"]
+    refused = dashboards.answer({"a": by_country()}, rights={"country": ["France"]})["answers"]["a"]
+    assert refused["error"].startswith("Access denied")
 
 
 def test_capabilities(engine):
@@ -66,7 +88,7 @@ def test_limits_of_a_batch(engine):
         engine.run_queries({str(i): by_country() for i in range(MAX_QUERIES + 1)})
     with pytest.raises(Refused):
         engine.run_queries(["not", "a", "batch"])
-    answers = engine.run_queries({"big": {"mode": "table", "table": "owid_co2", "metrics": ["max(co2)"], "dimensions": ["country", "year"]}})
+    answers = engine.run_queries({"big": {"mode": "table", "table": "owid_co2", "measures": ["max(co2)"], "dimensions": ["country", "year"]}})
     assert "more than 2000 rows" in answers["big"]["error"]
 
 
@@ -97,7 +119,7 @@ def test_run_queries_is_the_tool_of_bi_components_with_the_same_contract(setting
             assert refused.is_error and "at most 100 queries" in refused.content[0].text
             assert (await server.get_tool("run_queries")).fn.__module__ == "bi_components.mcp"
             both = await client.call_tool("run_queries", {"queries": {"a": by_country(), "c": {"mode": "capabilities"},
-                                                                      "bad": {"mode": "table", "table": "nope", "metrics": ["count(*)"]}}})
+                                                                      "bad": {"mode": "table", "table": "nope", "measures": ["count(*)"]}}})
             return both
     both = asyncio.run(main())
     answers = both.structured_content["answers"]

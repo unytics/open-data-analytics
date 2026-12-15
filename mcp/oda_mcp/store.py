@@ -22,7 +22,7 @@ Votes and reports belong to the artifact, not to a version.
 One source of truth per state: drafts and proposals live in the database (their content with them); the published
 content lives in Git (the version keeps its commit_sha and a reference, content_ref, not a copy).
 
-A version of BI Components (`bi_components.ArtifactVersion`) holds the page (`html`: the fragment of
+A version of BI Components (`bi_components.Artifact`, once saved) holds the page (`html`: the fragment of
 artifacts/<id>/dashboard.html) and, in its metadata, the `status`, the `content` (what save_artifact prepared: files,
 branch, pull request), `content_ref`, `pr_url` and `commit_sha`: `version_of` reads it as a `Version`.
 
@@ -49,7 +49,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from bi_components import ArtifactStore as VersionStore
-from bi_components import ArtifactVersion, FileSystemArtifactStore
+from bi_components import Artifact as BIArtifact
+from bi_components import FileSystemArtifactStore
 
 DRAFT, PROPOSED, PUBLISHED, REJECTED = "draft", "proposed", "published", "rejected"
 DECISIONS = (PUBLISHED, REJECTED)
@@ -156,7 +157,7 @@ def _datetime(value: str) -> dt.datetime:
         return now()
 
 
-def version_of(saved: ArtifactVersion) -> Version:
+def version_of(saved: BIArtifact) -> Version:
     """A version of the gallery, from a version of BI Components and its metadata."""
     m = saved.metadata
     return Version(saved.id, saved.version, m.get("status") or DRAFT, m.get("content"), m.get("content_ref"), saved.author,
@@ -182,8 +183,8 @@ class StoredVersions:
     versions_store: VersionStore
 
     def _save_version(self, artifact_id: str, content: dict, author: str | None, title: str) -> int:
-        saved = self.versions_store.save(page_of(artifact_id, content), title=title, artifact_id=artifact_id, author=author,
-                                         metadata={"status": DRAFT, "content": dict(content)})
+        saved = self.versions_store.save(BIArtifact(html=page_of(artifact_id, content), title=title, id=artifact_id, author=author,
+                                                    metadata={"status": DRAFT, "content": dict(content)}))
         return saved.version
 
     def versions(self, artifact_id: str) -> list[Version]:

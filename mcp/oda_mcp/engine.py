@@ -16,21 +16,27 @@ same way: DuckDB itself never reaches the network.
 
 from __future__ import annotations
 
+import datetime
 import json
+import math
 import re
 import secrets
 import threading
 import time
+import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import sqlglot
-from bi_components import QueryError, capabilities, compile_sql, validate_spec
-from bi_components.batch import answer_queries, plain
-from bi_components.contract import is_capabilities_query
+from bi_components import Engine as BIEngine
+from bi_components import QueryError, Rights
+from bi_components.contract import build_capabilities
 from bi_components.mcp import ToolLimits
-from bi_components.views import ViewRegistry, duckdb_describe, views_engine
+from bi_components.spec import sanitize_spec
+from bi_components.sql import compile_sql
+from bi_components.views import ViewRegistry
 from sqlglot.tokens import TokenType
 
 from .config import Settings
@@ -52,8 +58,31 @@ READERS = {
 FIRST_WORDS = {"select", "with", "from", "describe", "summarize", "pivot", "unpivot", "values", "table", "show", "("}
 
 
-class Refused(ValueError):
-    """A query refused: its message is for the model or the page."""
+class Refused(QueryError):
+    """A query refused: its message is for the model or the page (a QueryError: BI Components shows its message, and
+    answers any other exception "Query failed")."""
+
+
+def plain(value: Any) -> Any:
+    """A value JSON can hold, as the components read it: dates as ISO text, Decimal as a number, a number that is not
+    finite (inf, nan) as None, as BI Components writes the rows of its answers."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, Decimal):
+        value = float(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(key): plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime.timedelta):
+        return value.total_seconds()
+    return str(value)
 
 
 class Engine:
@@ -233,7 +262,7 @@ class Engine:
         """What the server answers to {"mode": "capabilities"}; `more`: sources not in the catalog yet."""
         every = {**self.repo.sources, **(more or {})}
         tables = {table_name(sid): [c["name"] for c in source.get("columns") or []] for sid, source in every.items()}
-        return capabilities(modes=["table"], dialect="duckdb", tables=tables, views={"dialect": "duckdb", "tables": tables, "max_views": 8})
+        return build_capabilities(modes=["table"], dialect="duckdb", tables=tables, views={"dialect": "duckdb", "tables": tables, "max_views": 8})
 
     def _tables_of(self, spec: Any) -> set[str]:
         """The sources a query of a component reads: its table, or the tables of the SQL of its view."""
@@ -248,23 +277,23 @@ class Engine:
                 tree = sqlglot.parse_one(view["sql"], read="duckdb")
                 found |= {self.repo.tables[t.name] for t in tree.find_all(sqlglot.exp.Table) if t.name in self.repo.tables}
             except sqlglot.errors.SqlglotError:
-                pass  # check_view says what is wrong with it
+                pass  # the ViewRegistry says what is wrong with it
         return found
 
     def run_queries(self, queries: Any) -> dict[str, dict]:
         """`{id: QuerySpec}` -> `{id: {rows, meta} | {error}}`: the batch as run_queries of `bi_components.mcp` answers
-        it (`answer_queries` with `LIMITS`), for the tests and the local tools."""
+        it (`Engine.answer` of DashboardEngine with `LIMITS`), for the tests and the local tools."""
         try:
-            return answer_queries(queries, self.answer, limits=LIMITS)
+            return DashboardEngine(self).answer(queries, rights=None, limits=LIMITS)["answers"]
         except ValueError as error:
             raise Refused(str(error)) from None
 
     def answer(self, spec: Any) -> dict:
-        """One query of a dashboard -> `{rows, meta}`; raises Refused (a ValueError) to refuse it. Table-mode queries
+        """One query of a dashboard -> `{rows, meta}`; raises Refused (a QueryError) to refuse it. Table-mode queries
         only: on a table of the catalog, or on a <source-view> of the page (its SQL comes with the query, checked at
-        each run by check_view: one SELECT on tables of the catalog). Each query runs in a DuckDB of its own, with
-        the tables it reads only, interrupted after query_timeout_s."""
-        if is_capabilities_query(spec):
+        each run by the ViewRegistry of BI Components: one SELECT on tables of the catalog). Each query runs in a
+        DuckDB of its own, with the tables it reads only, interrupted after query_timeout_s."""
+        if isinstance(spec, dict) and spec.get("mode") == "capabilities":
             return {"capabilities": self.capabilities()}
         if not isinstance(spec, dict) or spec.get("mode") != "table":
             raise Refused('This server answers table-mode queries only: table="<table of the catalog>" or a <source-view>.')
@@ -276,8 +305,8 @@ class Engine:
             if "view" in spec:
                 tables = {table: (self.columns(sid) if sid in sids else [c["name"] for c in self.repo.sources[sid].get("columns") or []])
                           for table, sid in self.repo.tables.items()}
-                registry = ViewRegistry(tables, secret=self._secret, describe=duckdb_describe(con))
-                return views_engine(_NoNamedMeasures(), con, registry, max_limit=LIMITS.max_rows + 1).query(spec)
+                registry = ViewRegistry.for_duckdb(con, tables, secret=self._secret)
+                return registry.engine(_NoNamedMeasures(), con, max_limit=LIMITS.max_rows + 1).query(spec, rights=None)
             return self._table_query(con, spec, set(sids))
         except duckdb.InterruptException:
             raise Refused(f"The query took more than {self.settings.query_timeout_s} s.") from None
@@ -288,7 +317,7 @@ class Engine:
             con.close()
 
     def _table_query(self, con: duckdb.DuckDBPyConnection, payload: dict, loaded: set[str]) -> dict:
-        spec = validate_spec(payload, max_limit=LIMITS.max_rows + 1)
+        spec = sanitize_spec(payload, max_limit=LIMITS.max_rows + 1)
         table = spec["table"]
         sid = self.repo.tables.get(table)
         if sid is None or sid not in loaded:
@@ -301,9 +330,24 @@ class Engine:
         return {"rows": rows, "meta": {"certified": False, "table": table}}
 
 
-class DashboardEngine:
-    """The engine run_queries of `bi_components.mcp` answers with: `query(spec, rights)` and `capabilities`, on the
-    DuckDB of the catalog (`Engine.answer`). Every query reads open data: no rights."""
+# The key of the measures of a query before BI Components 1.18.0. A Claude artifact written for an earlier version
+# loads that version of the library for good (its script line names it), and its components send "metrics": the
+# input of run_queries is a contract with published dashboards, so such a query is read as the same query with
+# "measures". Only that key is renamed, only when "measures" is absent: nothing else of the query changes.
+LEGACY_MEASURES = "metrics"
+
+
+def with_measures(spec: Any) -> Any:
+    """A query of a component written for BI Components 1.17.0 or before (`metrics`), with `measures` instead."""
+    if isinstance(spec, dict) and LEGACY_MEASURES in spec and "measures" not in spec:
+        return {("measures" if key == LEGACY_MEASURES else key): value for key, value in spec.items()}
+    return spec
+
+
+class DashboardEngine(BIEngine):
+    """The engine run_queries of `bi_components.mcp` answers with (an `Engine` of BI Components): `query(spec, *,
+    rights)` and `capabilities()`, on the DuckDB of the catalog (`Engine.answer`). Every query reads open data: the
+    server gives no rights (`rights=lambda: None`), and any right given is refused, never ignored."""
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -311,15 +355,17 @@ class DashboardEngine:
     def capabilities(self) -> dict[str, Any]:
         return self.engine.capabilities()
 
-    def query(self, spec: Any, rights: Any = None) -> dict:
-        return self.engine.answer(spec)
+    def query(self, spec: Any, *, rights: Rights, options: dict | None = None) -> dict:
+        if rights:
+            raise QueryError("Access denied: the tables of the catalog are open data, read without rights.")
+        return self.engine.answer(with_measures(spec))
 
 
-class _NoNamedMeasures:
-    """The engine of named measures views_engine falls back to: this server has none."""
+class _NoNamedMeasures(BIEngine):
+    """The engine of named measures the views engine falls back to: this server has none."""
 
-    dictionary: dict = {"measures": [], "dimensions": []}
-    capabilities: dict = {"modes": []}
+    def capabilities(self) -> dict[str, Any]:
+        return build_capabilities(modes=[])
 
-    def query(self, payload: Any, row_level_filters: Any = None, **_: Any) -> dict:
+    def query(self, spec: Any, *, rights: Rights, options: dict | None = None) -> dict:
         raise QueryError('This server has no named measures: write table="<table of the catalog>" and SQL expressions, as measure="sum(co2)".')
