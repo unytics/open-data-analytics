@@ -363,7 +363,15 @@ for (const [label, challengeMs, change] of [['token ready', 10, false], ['challe
   }));
   if (state.buttons || state.sorts) problems.push('API off: community controls are shown');
   if (state.cards !== built.length) problems.push(`API off: ${state.cards} cards shown for ${built.length}`);
-  await page.goto(`${base}/artifacts/${hiddenId}/`, { waitUntil: 'networkidle' });
+  // Not networkidle: an artifact page also loads its dashboard (its live data, then modules the frame loads lazily,
+  // as ssf.js for a format like "#,##0"), which has nothing to do with this check. Playwright's networkidle never
+  // fires when a frame that was already idle starts a new request (its idle timer is not restarted), so a page whose
+  // data comes in more than 500 ms after its frame went idle timed out. What decides the controls is the answer of
+  // /api/counts (503 here): wait for it, then as long as on the gallery above.
+  const counts = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/counts');
+  await page.goto(`${base}/artifacts/${hiddenId}/`, { waitUntil: 'load' });
+  await counts;
+  await page.waitForTimeout(300);
   if (!(await page.isHidden('[data-oda-report]'))) problems.push('API off: the Report button is shown');
   if (turnstileLoads.length) problems.push('API off: Turnstile was loaded');
   await page.context().close();
