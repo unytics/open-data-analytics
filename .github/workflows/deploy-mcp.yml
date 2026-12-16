@@ -115,10 +115,15 @@ jobs:
           fi
           # Memory: DuckDB is capped at 1 GB (ODA_DUCKDB_MEMORY), the download cache lives in /tmp, which Cloud Run
           # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. Two instances at most, none when idle.
+          # Billing: request-based (--cpu-throttling): CPU is allocated, and billed, only while a request is being
+          # processed, not for the whole life of an idle instance. The server does nothing outside a request: no
+          # background task, no scheduler; MCP runs stateless with JSON answers, and the query timers, the download
+          # cache eviction and the votes all run inside the request. --cpu-boost gives more CPU while an instance
+          # starts (cold starts, since none is kept when idle), billed only during that startup.
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
             --service-account "$RUNTIME_ACCOUNT@$PROJECT_ID.iam.gserviceaccount.com" --port 8080 \
             --min-instances 0 --max-instances 2 --concurrency 20 \
-            --cpu 2 --memory 4Gi --timeout 300 \
+            --cpu 2 --memory 4Gi --timeout 300 --cpu-throttling --cpu-boost \
             --set-env-vars "$envs" --update-secrets "$secrets" --quiet
           # The secrets opendata-mcp-github-token (the GitHub token of save_artifact), opendata-mcp-turnstile-secret and
           # opendata-mcp-origin-auth (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads
