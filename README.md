@@ -89,7 +89,7 @@ Every page of the site (gallery, sources, dashboards) loads the same Host, `asse
   (`validateTableSpec`).
 - **Navigation without reload.** A click on a link of the site fetches the next page and swaps its content
   (`history.pushState`). DuckDB-WASM starts once, a table already loaded with the same file is kept (least recently
-  used dropped past 256 MB), and the next dashboard is loaded in the same frame (`dashboard.load`). On the gallery,
+  used dropped past 256 MB), and the next dashboard is loaded by the same embedded dashboard (`dashboard.load`, which puts it in a new frame). On the gallery,
   the engine starts early, and pointing at a card loads the tables of its dashboard. Every page still exists as a file:
   `/artifacts/<id>/` holds the title, description, sources and attributions, the text of the dashboard and a
   "Download the HTML" link. The figures of a dashboard are computed in its frame, out of reach of search engines:

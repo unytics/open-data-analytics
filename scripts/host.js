@@ -7,8 +7,8 @@
 //   there. Its <source-table> and <source-view> stay here: createDuckDBEngine runs DuckDB-WASM in this page, loads the
 //   tables, and answers the queries of the frame (safe SQL on the tables of the artifact only: validateTableSpec).
 // - Navigation without reload (history.pushState): a click on a link of the site fetches the next page and swaps its
-//   content (#oda-main, #oda-after, and the footer, in the language of the page). DuckDB-WASM, the tables already loaded and the frame (#oda-stage) stay: the next
-//   artifact is loaded in the same frame (dashboard.load). Every page still exists as a file, for direct links,
+//   content (#oda-main, #oda-after, and the footer, in the language of the page). DuckDB-WASM, the tables already loaded and the embedded dashboard (#oda-stage) stay: the
+//   next artifact is loaded by dashboard.load (which, since BI Components 1.18.0, puts it in a new frame). Every page still exists as a file, for direct links,
 //   search engines and Pagefind.
 // - Light by default; the button of the header (theme.js) switches data-theme on <html>, given to the frame with
 //   setState({ theme }), without reloading it.

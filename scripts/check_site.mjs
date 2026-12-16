@@ -130,7 +130,9 @@ else {
 if ((await visible()) !== cards.length) problems.push(`back to all filters: ${await visible()} cards shown for ${cards.length}`);
 
 // Navigation without reload: two artifacts of the same language, one after the other, and back to the gallery. The
-// page is never reloaded, DuckDB-WASM is downloaded once, and the second artifact is shown in the same frame.
+// page is never reloaded, DuckDB-WASM is downloaded once, and the second artifact is loaded by the same embedded
+// dashboard (dashboard.load). Since BI Components 1.18.0, load() puts another dashboard in a new frame, which replaces
+// the previous one: one frame in #oda-stage, the one of the dashboard.
 const byLang = {};
 const openable = cards.filter((c) => !EXCLUDE.some((id) => c.href === `/artifacts/${id}/`));
 for (const c of openable) (byLang[c.lang] ||= []).push(c);
@@ -151,7 +153,7 @@ else {
   if (!response.ok() || !(await response.text()).includes('bi-components.js')) problems.push(`${download[0]}: not a page with bi-components.js`);
 }
 if (SHOTS) await nav.screenshot({ path: join(SHOTS, 'artifact.png'), fullPage: true });
-await nav.evaluate(() => { window.__frame = window.odaHost.dashboard.iframe; });
+await nav.evaluate(() => { window.__dashboard = window.odaHost.dashboard; });
 await nav.goBack();
 await nav.waitForURL(`${base}/`);
 await nav.waitForSelector('.card');
@@ -160,14 +162,15 @@ await nav.click(`.card h3 a[href="${pair[1].href}"]`);
 await nav.waitForURL(`**${pair[1].href}`);
 states = await frameReady(nav);
 if (!states.length || states.some((s) => s !== 'ready')) problems.push(`navigation to ${pair[1].href}: components ${states.join(', ') || 'none'}`);
-const kept = await nav.evaluate(() => ({ starts: window.odaHost.engine.starts, same: window.__sameDocument === true, frame: window.__frame === window.odaHost.dashboard.iframe, title: document.title }));
+const kept = await nav.evaluate(() => ({ starts: window.odaHost.engine.starts, same: window.__sameDocument === true, embed: window.__dashboard === window.odaHost.dashboard, frames: [...document.querySelectorAll('#oda-stage iframe')].map((f) => f === window.odaHost.dashboard.iframe), title: document.title }));
 if (kept.starts !== 1) problems.push(`DuckDB-WASM started ${kept.starts} times for two artifacts (expected once)`);
 if (!kept.same) problems.push('following a link of the site reloaded the page (no navigation without reload)');
-if (!kept.frame) problems.push(`${pair[1].href}: a new frame instead of the same one (dashboard.load)`);
+if (!kept.embed) problems.push(`${pair[1].href}: a new embedDashboard instead of the same one (dashboard.load)`);
+if (kept.frames.length !== 1 || !kept.frames[0]) problems.push(`${pair[1].href}: ${kept.frames.length} frame(s) in #oda-stage, expected the one of the dashboard`);
 if (!kept.title.includes(pair[1].title)) problems.push(`the title of the page was not updated: "${kept.title}"`);
 if (wasm.length !== 1) problems.push(`DuckDB-WASM downloaded ${wasm.length} times for two artifacts (expected once): ${wasm.join(', ')}`);
 problems.push(...(await nav.evaluate(() => window.odaHost.problems.map((p) => `Host: ${p.kind} in ${p.artifact}: ${p.message}`))));
-console.log(`navigation: ${pair[0].href} then ${pair[1].href} in the same document and frame, DuckDB-WASM downloaded ${wasm.length} time(s)`);
+console.log(`navigation: ${pair[0].href} then ${pair[1].href} in the same document and dashboard, DuckDB-WASM downloaded ${wasm.length} time(s)`);
 await nav.context().close();
 
 // The guide to the connector, reached without reload from the header: the address and its Copy button, the official
