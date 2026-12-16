@@ -56,18 +56,13 @@ def test_refused_queries_do_not_refuse_the_others(engine, spec, message):
     assert answers["good"]["rows"]
 
 
-def test_a_dashboard_written_for_bi_components_1_17_still_runs(engine):
-    """A Claude artifact keeps the version of the library its script line names: one written before BI Components
-    1.18.0 sends "metrics". run_queries is a contract with published dashboards: the same answers as with "measures"."""
-    legacy = {key if key != "measures" else "metrics": value for key, value in by_country().items()}
-    view = {"sql": "select * from owid_co2 where country = 'France'"}
-    answers = engine.run_queries({"legacy": legacy, "now": by_country(),
-                                  "view": {"mode": "table", "table": "france", "metrics": ["max(co2)"], "view": view}})
-    assert answers["legacy"]["rows"] == answers["now"]["rows"]
-    assert answers["view"]["rows"][0]["max(co2)"] > 100
-    # Only when "measures" is absent: a query that says both is a query of 1.18.0, its "metrics" an unknown field
-    both = engine.run_queries({"both": {**by_country(), "metrics": ["count(*)"]}})["both"]
-    assert both["rows"] == answers["now"]["rows"]
+def test_metrics_is_not_read_as_measures(engine):
+    """"metrics" is not a key of the contract (BI Components 1.18.0 names it "measures"): an unknown field, dropped by
+    sanitize_spec as any other, its expressions never computed."""
+    query = {"mode": "table", "table": "owid_co2", "dimensions": ["country"], "sort_by": "country", "limit": 3}
+    answers = engine.run_queries({"metrics": {**query, "metrics": ["max(co2)"]}, "without": query})
+    assert answers["metrics"]["rows"] == answers["without"]["rows"]
+    assert all("max(co2)" not in row for row in answers["metrics"]["rows"])
 
 
 def test_rights_are_refused_never_ignored(engine):
