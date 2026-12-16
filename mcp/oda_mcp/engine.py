@@ -330,20 +330,6 @@ class Engine:
         return {"rows": rows, "meta": {"certified": False, "table": table}}
 
 
-# The key of the measures of a query before BI Components 1.18.0. A Claude artifact written for an earlier version
-# loads that version of the library for good (its script line names it), and its components send "metrics": the
-# input of run_queries is a contract with published dashboards, so such a query is read as the same query with
-# "measures". Only that key is renamed, only when "measures" is absent: nothing else of the query changes.
-LEGACY_MEASURES = "metrics"
-
-
-def with_measures(spec: Any) -> Any:
-    """A query of a component written for BI Components 1.17.0 or before (`metrics`), with `measures` instead."""
-    if isinstance(spec, dict) and LEGACY_MEASURES in spec and "measures" not in spec:
-        return {("measures" if key == LEGACY_MEASURES else key): value for key, value in spec.items()}
-    return spec
-
-
 class DashboardEngine(BIEngine):
     """The engine run_queries of `bi_components.mcp` answers with (an `Engine` of BI Components): `query(spec, *,
     rights)` and `capabilities()`, on the DuckDB of the catalog (`Engine.answer`). Every query reads open data: the
@@ -358,7 +344,7 @@ class DashboardEngine(BIEngine):
     def query(self, spec: Any, *, rights: Rights, options: dict | None = None) -> dict:
         if rights:
             raise QueryError("Access denied: the tables of the catalog are open data, read without rights.")
-        return self.engine.answer(with_measures(spec))
+        return self.engine.answer(spec)
 
 
 class _NoNamedMeasures(BIEngine):
