@@ -70,10 +70,11 @@ def refused(message: str) -> ToolResult:
 
 
 # run_queries as clients have always seen it: the words of this server (the model reads data with query, not
-# query_data) and openWorldHint false (it reads the catalog only). Its input and its answers are those of the library.
+# query_data) and openWorldHint false (it reads the catalog only). Its input and its answers are those of the library:
+# the answer contract of the pinned BI Components (2 since 1.19.0).
 RUN_QUERIES_DESCRIPTION = """Not for the model: called by dashboards themselves (Claude artifacts written with BI Components) to compute
-their figures on catalog tables. To read data, call query. Answers each query of a batch:
-structuredContent { answers: { id: { rows, meta } | { error } } }."""
+their figures on catalog tables. To read data, call query. Answers each query of a batch (answer contract 2 of
+BI Components): structuredContent { answers: { id: { contract, columns, rows, meta } | { contract, error } } }."""
 
 
 class RunQueriesWords(Transform):

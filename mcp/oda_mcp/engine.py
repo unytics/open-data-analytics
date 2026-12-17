@@ -32,6 +32,7 @@ import duckdb
 import sqlglot
 from bi_components import Engine as BIEngine
 from bi_components import QueryError, Rights
+from bi_components.answer import columns_for
 from bi_components.contract import build_capabilities
 from bi_components.mcp import ToolLimits
 from bi_components.spec import sanitize_spec
@@ -281,18 +282,19 @@ class Engine:
         return found
 
     def run_queries(self, queries: Any) -> dict[str, dict]:
-        """`{id: QuerySpec}` -> `{id: {rows, meta} | {error}}`: the batch as run_queries of `bi_components.mcp` answers
-        it (`Engine.answer` of DashboardEngine with `LIMITS`), for the tests and the local tools."""
+        """`{id: QuerySpec}` -> `{id: {contract, columns, rows, meta} | {contract, error}}`: the batch as run_queries of
+        `bi_components.mcp` answers it (`Engine.answer` of DashboardEngine with `LIMITS`: answer contract 2, a query of
+        another contract or of none refused), for the tests and the local tools."""
         try:
             return DashboardEngine(self).answer(queries, rights=None, limits=LIMITS)["answers"]
         except ValueError as error:
             raise Refused(str(error)) from None
 
     def answer(self, spec: Any) -> dict:
-        """One query of a dashboard -> `{rows, meta}`; raises Refused (a QueryError) to refuse it. Table-mode queries
-        only: on a table of the catalog, or on a <source-view> of the page (its SQL comes with the query, checked at
-        each run by the ViewRegistry of BI Components: one SELECT on tables of the catalog). Each query runs in a
-        DuckDB of its own, with the tables it reads only, interrupted after query_timeout_s."""
+        """One query of a dashboard (contract 2) -> `{contract, columns, rows, meta}`; raises Refused (a QueryError) to
+        refuse it. Table-mode queries only: on a table of the catalog, or on a <source-view> of the page (its SQL comes
+        with the query, checked at each run by the ViewRegistry of BI Components: one SELECT on tables of the catalog).
+        Each query runs in a DuckDB of its own, with the tables it reads only, interrupted after query_timeout_s."""
         if isinstance(spec, dict) and spec.get("mode") == "capabilities":
             return {"capabilities": self.capabilities()}
         if not isinstance(spec, dict) or spec.get("mode") != "table":
@@ -327,7 +329,11 @@ class Engine:
         cursor = con.execute(sql)
         names = [column[0] for column in cursor.description]
         rows = [dict(zip(names, (plain(value) for value in row))) for row in cursor.fetchmany(LIMITS.max_rows + 1)]
-        return {"rows": rows, "meta": {"certified": False, "table": table}}
+        # Contract 2: the columns of the rows, read from the query as compile_sql read it (the periods in `date`,
+        # `bin_width` when bins were cut); a table-mode query has no comparison, so no variation column. A query of no
+        # measure nor dimension selects every column of the table.
+        columns = columns_for(spec) or [{"name": name} for name in names]
+        return {"contract": spec["contract"], "columns": columns, "rows": rows, "meta": {"certified": False, "table": table}}
 
 
 class DashboardEngine(BIEngine):
