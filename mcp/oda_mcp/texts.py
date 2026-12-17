@@ -99,8 +99,9 @@ frame of BI Components (no network, no access to the page of the site), with the
 </html>
 
 Rules (checked by save_artifact and by the CI of the gallery, which renders the page and fails on any error):
-- This one script file, {script} (it adds the stylesheet and the font Inter itself). Inline scripts and any HTML are
-  allowed: in the gallery they run in the sandboxed frame, with no network (fetch fails) and no access to the page.
+- This one script file, {script} (it adds the stylesheet and the font Inter itself; run_queries answers its query
+  contract only: with BI Components older than 1.19.0, every component shows an error). Inline scripts and any HTML
+  are allowed: in the gallery they run in the sandboxed frame, with no network (fetch fails) and no access to the page.
 - No source tag: no <source-table>, <source-api>, <source-cube>, <source-supabase>. A component reads a table of
   the catalog by its table name, table="owid_co2", or a <source-view> of the page (one SELECT on catalog tables,
   for joins, computed columns, filters). save_artifact adds the gallery's own <source-table> elements.

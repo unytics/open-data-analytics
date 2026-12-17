@@ -72,7 +72,7 @@ def test_search_query_run_queries_save_artifact_then_both_renders(running, tmp_p
             reference = (await client.call_tool("bi_components_reference", {})).content[0].text
             assert "owid_co2" in reference and "<source-view" in reference
             answers = (await client.call_tool("run_queries", {"queries": {"a": {
-                "mode": "table", "table": "world", "measures": ["max(case when year = 2025 then co2 end)"],
+                "contract": 2, "mode": "table", "table": "world", "measures": ["max(case when year = 2025 then co2 end)"],
                 "view": {"sql": "select * from owid_co2 where country = 'World'"}}}})).structured_content["answers"]
             assert answers["a"]["rows"][0]["max(case when year = 2025 then co2 end)"] == pytest.approx(rows[0][0])
             saved = await client.call_tool("save_artifact", {
