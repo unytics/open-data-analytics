@@ -12,7 +12,7 @@ Five tools:
 - save_artifact (model, only when the person asks): opens a pull request with the page of the gallery: a new version
   of the artifact (ArtifactStore.save_version), then proposed for review (promote: the pull request).
 
-The server is the FastMCP of `create_mcp_server(tools=["run_queries"])`, with the four tools of this module added to
+The server is the FastMCP of `create_mcp_server(tools=[])`, `run_queries` only, with the four tools of this module added to
 it, and the limits per address as a middleware (limits.RateLimits). The same service answers /api/ (api.py): the
 votes, reports and counts of the gallery.
 
@@ -108,7 +108,7 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     # Open data: the same caller for every request, no rights (every row), no store of the library (save_artifact is
     # this server's); DashboardEngine refuses any right it would be given
     everyone = Caller(rights=None)
-    mcp = create_mcp_server(DashboardEngine(engine), caller=lambda request: everyone, tools=["run_queries"], limits=LIMITS,
+    mcp = create_mcp_server(DashboardEngine(engine), caller=lambda request: everyone, tools=[], limits=LIMITS,
                             name=SERVER_NAME, version=SERVER_VERSION,
                             instructions=instructions(site, settings.repository), website_url=site,
                             icons=[Icon.model_validate(icon) for icon in icons(site)])

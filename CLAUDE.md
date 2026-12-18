@@ -32,7 +32,7 @@ Rules:
 - Licences: every source states licence, licence URL and attribution; respect conditions of use (DVF: no
   re-identification). Only open data that may be redistributed gets a mirror; keep mirrors small (< 5 MB).
 - Never name any customer or user of BI Components, anywhere (code, data, commits, pull requests).
-- MCP server (`mcp/`): the FastMCP of `bi_components.mcp.create_mcp_server` with `tools=["run_queries"]` (the
+- MCP server (`mcp/`): the FastMCP of `bi_components.mcp.create_mcp_server` with `tools=[]`: `run_queries` only (the
   library's tool, on `DashboardEngine` of `engine.py`, limits `engine.LIMITS`), ODA's four tools added to it, the
   limits per address a middleware (`limits.RateLimits`); the name and input (`queries`) of `run_queries` are a contract with
   published dashboards: never change them. Its queries and answers follow the answer contract of the pinned
