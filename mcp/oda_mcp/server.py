@@ -30,7 +30,7 @@ from typing import Annotated, Any
 
 from collections.abc import Sequence
 
-from bi_components import Artifact
+from bi_components import Artifact, Caller
 from bi_components.mcp import create_mcp_server
 from fastmcp import FastMCP
 from fastmcp.server.transforms import Transform
@@ -105,8 +105,10 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     site = settings.site_origin
 
     # run_queries is the tool of BI Components, on the DuckDB of the catalog; the other tools are this server's
-    # Open data: no rights, every row (rights=lambda: None); DashboardEngine refuses any right it would be given
-    mcp = create_mcp_server(DashboardEngine(engine), rights=lambda: None, tools=["run_queries"], limits=LIMITS,
+    # Open data: the same caller for every request, no rights (every row), no store of the library (save_artifact is
+    # this server's); DashboardEngine refuses any right it would be given
+    everyone = Caller(rights=None)
+    mcp = create_mcp_server(DashboardEngine(engine), caller=lambda request: everyone, tools=["run_queries"], limits=LIMITS,
                             name=SERVER_NAME, version=SERVER_VERSION,
                             instructions=instructions(site, settings.repository), website_url=site,
                             icons=[Icon.model_validate(icon) for icon in icons(site)])
