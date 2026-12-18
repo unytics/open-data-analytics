@@ -284,7 +284,8 @@ class FirestoreArtifactStore(_Firestore, VersionStore):
                 first, latest = versions[0], versions[-1]
                 order = int(_timestamp(latest.created_at).timestamp() * 1000)
                 found.append((order, ArtifactSummary(artifact_id, latest.title, latest.version, latest.author,
-                                                     first.created_at, latest.created_at, dict(latest.metadata))))
+                                                     first.created_at, latest.created_at, dict(latest.metadata),
+                                                     owner=first.owner or first.author)))
         return found
 
     def set_summary(self, artifact_id: str, summary: ArtifactSummary | None, *, keep_order: bool = False) -> None:

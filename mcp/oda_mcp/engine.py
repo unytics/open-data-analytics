@@ -339,7 +339,7 @@ class Engine:
 class DashboardEngine(BIEngine):
     """The engine run_queries of `bi_components.mcp` answers with (an `Engine` of BI Components): `query(spec, *,
     rights)` and `capabilities()`, on the DuckDB of the catalog (`Engine.answer`). Every query reads open data: the
-    server gives no rights (`rights=lambda: None`), and any right given is refused, never ignored."""
+    server gives no rights (`Caller(rights=None)`), and any right given is refused, never ignored."""
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
