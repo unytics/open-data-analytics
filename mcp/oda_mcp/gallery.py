@@ -120,9 +120,11 @@ def source_yaml(source: dict) -> str:
 
 
 def make_meta(aid: str, title: str, description: str, lang: str, sids: list[str], tags: list[str],
-              created: dt.date | None = None) -> dict:
+              created: dt.date | None = None, author: dict | None = None) -> dict:
     meta = {"id": aid, "title": title, "description": description, "lang": lang, "sources": list(sids),
             "created": created or dt.date.today()}
     if tags:
         meta["tags"] = list(tags)
+    if author:
+        meta["author"] = dict(author)
     return meta

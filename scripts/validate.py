@@ -27,6 +27,7 @@ import datetime as dt
 import os
 import re
 import sys
+import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -184,7 +185,12 @@ def validate_html(html: str, meta: dict, sources: dict[str, dict]) -> list[str]:
 # --- meta.yaml and sources ------------------------------------------------------------------------------------
 
 META_REQUIRED = {"id": str, "title": str, "description": str, "lang": str, "sources": list, "created": dt.date}
-META_OPTIONAL = {"tags": list}
+META_OPTIONAL = {"tags": list, "author": dict}
+# The credit the author of a dashboard chose (save_artifact, author_name and author_url): a name or pseudonym shown on
+# its page, and the https address it links to. Both public; optional.
+AUTHOR_FIELDS = {"name": str, "url": str}
+AUTHOR_NAME_MAX = 60
+AUTHOR_URL_MAX = 200
 SOURCE_REQUIRED = {
     "title": str, "description": str, "publisher": str, "homepage": str, "original_url": str, "format": str,
     "licence": str, "licence_url": str, "attribution": str, "update_frequency": str, "columns": list,
@@ -267,6 +273,21 @@ def validate_meta(aid: str, meta: dict, sources: dict[str, dict]) -> list[str]:
             errors.append(f"{where}: source {sid} does not exist in sources/")
     if len(set(meta.get("sources") or [])) != len(meta.get("sources") or []):
         errors.append(f"{where}: a source is listed twice")
+    if isinstance(meta.get("author"), dict):
+        errors += author_problems(meta["author"], where)
+    return errors
+
+
+def author_problems(author: dict, where: str) -> list[str]:
+    """The credit of a dashboard: name (a name or pseudonym, plain text) and, optionally, url (https)."""
+    errors = check_fields(author, {"name": str}, {"url": str}, f"{where}: author")
+    name, url = author.get("name"), author.get("url")
+    if isinstance(name, str) and (len(name.strip()) != len(name) or len(name) > AUTHOR_NAME_MAX
+                                  or re.search(r"[<>\x00-\x1f\x7f]", name)):
+        errors.append(f"{where}: author name is plain text of at most {AUTHOR_NAME_MAX} characters, without < >")
+    if isinstance(url, str) and (len(url) > AUTHOR_URL_MAX or not re.fullmatch(r"https://[^\s<>\"'`]+", url)
+                                 or not urllib.parse.urlsplit(url).hostname):
+        errors.append(f"{where}: author url is an https address of at most {AUTHOR_URL_MAX} characters")
     return errors
 
 

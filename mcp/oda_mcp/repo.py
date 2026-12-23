@@ -82,6 +82,10 @@ def check_artifact(aid: str, meta: dict, html: str, sources: dict[str, dict]) ->
     return validate.check_artifact(aid, meta, html, sources)
 
 
+def author_problems(author: dict, where: str) -> list[str]:
+    return validate.author_problems(author, where)
+
+
 def check_source(sid: str, source: dict) -> list[str]:
     return validate.validate_source(sid, source)
 

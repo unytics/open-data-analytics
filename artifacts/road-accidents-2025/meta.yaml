@@ -8,3 +8,6 @@ lang: fr
 sources: [baac-2025-characteristics, baac-2025-users]
 created: 2026-12-11
 tags: [transport, sécurité routière, france]
+author:
+  name: Unytics
+  url: https://github.com/unytics

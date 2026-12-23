@@ -7,3 +7,6 @@ lang: fr
 sources: [dvf-paris-2025]
 created: 2026-12-11
 tags: [logement, prix, paris]
+author:
+  name: Unytics
+  url: https://github.com/unytics

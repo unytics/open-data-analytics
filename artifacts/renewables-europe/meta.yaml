@@ -7,3 +7,6 @@ lang: en
 sources: [eurostat-renewables-share]
 created: 2026-12-11
 tags: [energy, renewables, europe]
+author:
+  name: Unytics
+  url: https://github.com/unytics
