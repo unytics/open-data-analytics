@@ -32,6 +32,7 @@ from collections.abc import Sequence
 
 from bi_components import Artifact, Caller
 from bi_components.mcp import create_mcp_server
+import fastmcp
 from fastmcp import FastMCP
 from fastmcp.server.transforms import Transform
 from fastmcp.tools.base import Tool, ToolResult
@@ -110,6 +111,12 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
     # Open data: the same caller for every request, no rights (every row), no store of the library (save_artifact is
     # this server's); DashboardEngine refuses any right it would be given
     everyone = Caller(rights=None)
+    # No subscriptions/listen (MCP 2026-07-28): that request opens a stream the server keeps open for change
+    # notifications, and this server never sends one (its tools do not change while it runs, it keeps no state between
+    # requests and runs on several instances). Served, Claude opened one per connection and Cloud Run held each until its
+    # timeout, billed all along (the log of each MCP request, requestlog.py, showed it). Without it the server does not
+    # advertise listChanged, and answers the method "Method not found". Read when the server is built.
+    fastmcp.settings.enable_subscriptions_listen = False
     mcp = create_mcp_server(DashboardEngine(engine), caller=lambda request: everyone, tools=[], limits=LIMITS,
                             name=SERVER_NAME, version=SERVER_VERSION,
                             instructions=instructions(site, settings.repository), website_url=site,
