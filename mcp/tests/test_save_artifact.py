@@ -192,3 +192,21 @@ def test_the_page_of_the_reference_is_accepted(settings, writer):
     assert "data-theme" not in skeleton and "layout.css" not in skeleton
     result = call(settings, writer, **{**ARGS, "html": skeleton})
     assert not result.is_error, result.content[0].text
+
+
+def test_the_credit_the_author_chose(settings, writer):
+    out = call(settings, writer, **ARGS, author_name="  Ada  L. ", author_url="https://github.com/example").structured_content
+    meta = yaml.safe_load(writer.branches[out["branch"]]["files"][f"artifacts/{out['artifact_id']}/meta.yaml"])
+    assert meta["author"] == {"name": "Ada L.", "url": "https://github.com/example"}
+    # No credit unless given; a link needs a name; a link is https; an update keeps the credit of the page
+    plain = FakeWriter()
+    assert "author" not in yaml.safe_load(plain.branches[call(settings, plain, **ARGS).structured_content["branch"]]["files"][
+        f"artifacts/{out['artifact_id']}/meta.yaml"])
+    for bad in ({"author_url": "https://github.com/example"}, {"author_name": "x", "author_url": "javascript:alert(1)"},
+                {"author_name": "<b>x</b>"}):
+        result = call(settings, FakeWriter(), **ARGS, **bad)
+        assert result.is_error and "author" in result.content[0].text, bad
+    main = FakeWriter({f"artifacts/{out['artifact_id']}/meta.yaml": gallery.meta_yaml({**meta, "created": meta["created"]})})
+    again = call(settings, main, **ARGS, artifact_id=out["artifact_id"]).structured_content
+    kept = yaml.safe_load(main.branches[again["branch"]]["files"][f"artifacts/{out['artifact_id']}/meta.yaml"])
+    assert kept["author"] == meta["author"]

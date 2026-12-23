@@ -1388,6 +1388,7 @@ def labels(lang: str) -> dict[str, str]:
     return {
         "gallery": "Toutes les analyses" if fr else "All dashboards",
         "about": "À propos" if fr else "About",
+        "by": "Par" if fr else "By",
         "sources": "Sources",
         "download": "Télécharger le HTML" if fr else "Download the HTML",
         "code": "Code de la page" if fr else "Page source",
@@ -1414,6 +1415,18 @@ def figures_placeholder(meta: dict, sources: dict[str, dict], fragment: str) -> 
     return "<!--oda-figures " + json.dumps(info, ensure_ascii=False).replace("--", "-\\u002d") + "-->"
 
 
+def credit(meta: dict, t: dict) -> str:
+    """The credit its author chose (meta.yaml author: name, url), checked by validate.py: a link marked as given by
+    a contributor (ugc, nofollow), or the name alone."""
+    author = meta.get("author") if isinstance(meta.get("author"), dict) else None
+    if not author or not author.get("name"):
+        return ""
+    name = E(author["name"])
+    if author.get("url"):
+        name = f'<a href="{E(author["url"])}" rel="ugc nofollow noopener">{name}</a>'
+    return f'\n<p class="oda-credit">{t["by"]} {name}</p>'
+
+
 def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src: Path = ARTIFACTS_DIR) -> str:
     """The page of an artifact: the Host shows the fragment in its frame (#oda-stage); around it, what a page of its
     own must say (title, description, sources with their licences and attributions) and the text of the fragment."""
@@ -1435,7 +1448,7 @@ def artifact_page(aid: str, meta: dict, sources: dict[str, dict], csp: str, src:
     after = f"""{figures_placeholder(meta, sources, fragment)}
 <section class="oda-footer" lang="{E(lang)}">
 <div><h2>{t['about']}</h2>
-<p>{E(meta['description'])}</p>
+<p>{E(meta['description'])}</p>{credit(meta, t)}
 <h2>{t['sources']}</h2>
 <ul>{items}</ul></div>
 <div class="reuse"><h2>{t['reuse']}</h2>

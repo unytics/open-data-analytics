@@ -7,3 +7,6 @@ lang: en
 sources: [usgs-earthquakes-month]
 created: 2026-12-11
 tags: [earth, earthquakes, world]
+author:
+  name: Unytics
+  url: https://github.com/unytics

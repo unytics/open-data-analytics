@@ -528,3 +528,11 @@ def test_dataset_mirror_follows_configuration(monkeypatch):
     files = build_site.dataset(sid, SOURCES[sid])["distribution"]
     assert files[0]["contentUrl"] == SOURCES[sid]["original_url"]
     assert files[1]["contentUrl"] == f"https://mirrors.example.org/oda/{sid}.parquet"
+
+
+def test_the_credit_of_an_author_is_a_ugc_link_or_a_name():
+    t = build_site.labels("fr")
+    assert build_site.credit({}, t) == ""
+    assert build_site.credit({"author": {"name": "Ada & co"}}, t) == '\n<p class="oda-credit">Par Ada &amp; co</p>'
+    link = build_site.credit({"author": {"name": "Unytics", "url": "https://github.com/unytics"}}, build_site.labels("en"))
+    assert link == '\n<p class="oda-credit">By <a href="https://github.com/unytics" rel="ugc nofollow noopener">Unytics</a></p>'

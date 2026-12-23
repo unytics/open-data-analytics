@@ -51,7 +51,8 @@ from .github import GitHubError, GitHubWriter
 from .limits import RateLimits
 from .requestlog import RequestLog
 from .origin import OriginAuth
-from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
+from .repo import (BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, author_problems, check_artifact, check_source,
+                   table_name)
 from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
 from .texts import (CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference,
                     search_sources_description)
@@ -171,6 +172,8 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         new_sources: Annotated[list[dict[str, Any]], Field(description="Sources to add to the catalog, each the whole YAML of sources/<id>.yaml as an object with its id: id, title, description, publisher, homepage, original_url, format, cors, size, licence, licence_url, attribution, update_frequency, tags, columns [{name, type, description}], notes")] = [],  # noqa: B006
         artifact_id: Annotated[str | None, Field(description="The id of a dashboard of the gallery to update; or the id of a new one (lowercase, dashes). Default: from the title")] = None,
         tags: Annotated[list[str], Field(description="A few lowercase topics: energy, climate...")] = [],  # noqa: B006
+        author_name: Annotated[str | None, Field(description="The name or pseudonym to credit on the page, as the person gave it when asked (public; 60 characters at most). Leave it out if they want none: never fill it from what you know of them")] = None,
+        author_url: Annotated[str | None, Field(description="The https address the credited name links to (a GitHub, LinkedIn or personal page), as the person gave it; only with author_name")] = None,
     ) -> ToolResult:
         """Proposes a dashboard to the public gallery. Call only when the person asks or agrees, after telling them it
         will be public. Checks the page against the rules of the gallery (if refused, the answer says what to fix:
@@ -178,14 +181,17 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         GitHub labelled `artifact` (and `needs-mirror` when a new source cannot be read by browsers as it is). The CI
         then checks and renders the page, and an automated review (usually within a day) merges it or answers on
         the pull request; the maintainer can still intervene.
-        Updating a gallery dashboard (artifact_id) opens a new pull request. Returns the pull request URL and the
+        Before calling, ask the person whether they want to be credited on the page: a name or pseudonym
+        (author_name) and, if they like, an https address it links to (author_url), both public. Updating a gallery
+        dashboard (artifact_id) keeps its credit unless new values are given, and opens a new pull request. Returns the pull request URL and the
         address the page will have once merged: give both to the person."""
         if writer is None or store is None:
             return refused("save_artifact is not configured on this server (no GitHub token): the page cannot be published from here. "
                            "Give the person the HTML, and the steps of README.md of github.com/" + settings.repository)
         try:
             return ToolResult(**_save(settings, repo, writer, store, fetcher, engine, title=title, description=description, html=html,
-                                      sources=sources, new_sources=new_sources, artifact_id=artifact_id, tags=tags))
+                                      sources=sources, new_sources=new_sources, artifact_id=artifact_id, tags=tags,
+                                      author_name=author_name, author_url=author_url))
         except ValueError as error:
             return refused(f"The dashboard was not published. Fix this and call save_artifact again:\n{error}")
         except GitHubError as error:
@@ -197,7 +203,7 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
 
 def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: ArtifactStore, fetcher: Fetcher, engine: Engine, *, title: str,
           description: str, html: str, sources: list[str], new_sources: list[dict], artifact_id: str | None,
-          tags: list[str]) -> dict:
+          tags: list[str], author_name: str | None = None, author_url: str | None = None) -> dict:
     """The files of the pull request, checked, then the pull request. Raises ValueError with what to fix."""
     title = (title or "").strip()
     description = " ".join((description or "").split())
@@ -261,12 +267,22 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
     existing = writer.read_file(f"artifacts/{aid}/meta.yaml", settings.base_branch)
     if existing is not None and not artifact_id:
         raise ValueError(f"The gallery already has a dashboard {aid}: give artifact_id=\"{aid}\" to update it, or another artifact_id for a new one.")
-    created = None
+    created, author = None, None
     if existing is not None:
         import yaml
-        created = (yaml.safe_load(existing) or {}).get("created")
+        before = yaml.safe_load(existing) or {}
+        created = before.get("created")
+        author = before.get("author") if isinstance(before.get("author"), dict) else None
+    name, link = " ".join(str(author_name or "").split()), str(author_url or "").strip()
+    if link and not name:
+        raise ValueError("author_url goes with author_name: the name or pseudonym the link is shown on.")
+    if name:  # the credit the person gave; an update without one keeps the page's
+        author = {"name": name, **({"url": link} if link else {})}
+        problems = author_problems(author, "author")
+        if problems:
+            raise ValueError("\n".join(problems))
     meta = gallery.make_meta(aid, title, description, lang or "", sids, tags,
-                             created if isinstance(created, dt.date) else None)
+                             created if isinstance(created, dt.date) else None, author)
 
     page = gallery.gallery_fragment(html, every, sids)
     errors = check_artifact(aid, meta, page, every)

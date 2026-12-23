@@ -127,3 +127,11 @@ def test_source_schema():
 def test_mirror_must_be_at_its_place():
     source = {**SOURCES["owid-co2"], "mirror": "data/elsewhere.parquet"}
     assert any("mirror must be data/owid-co2.parquet" in e for e in validate.validate_source("owid-co2", source))
+
+
+@pytest.mark.parametrize("author, ok", [
+    ({"name": "Unytics", "url": "https://github.com/unytics"}, True), ({"name": "Ada"}, True),
+    ({"url": "https://github.com/x"}, False), ({"name": "a<b"}, False), ({"name": "x", "url": "http://x.org"}, False),
+    ({"name": "x", "url": "javascript:alert(1)"}, False), ({"name": "x" * 61}, False), ({"name": "x", "email": "e"}, False)])
+def test_the_credit_of_an_author(author, ok):
+    assert (validate.author_problems(author, "meta") == []) is ok

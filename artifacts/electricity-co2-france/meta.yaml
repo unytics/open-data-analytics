@@ -7,3 +7,6 @@ lang: fr
 sources: [eco2mix-national-realtime]
 created: 2026-12-11
 tags: [énergie, électricité, co2, france]
+author:
+  name: Unytics
+  url: https://github.com/unytics

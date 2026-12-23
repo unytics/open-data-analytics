@@ -11,7 +11,7 @@ from .repo import BI_COMPONENTS_SCRIPT, Repository, table_name
 # The identity of the server (serverInfo of initialize). CONNECTOR is also the name to give the connector in Claude.
 SERVER_NAME = "open-data-analytics"
 CONNECTOR = "Open Data Analytics"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 DESCRIPTION = ("Search a curated catalog of open data, analyse it with DuckDB, build live dashboards with BI Components "
                "and propose them to the public gallery of opendata.unytics.io.")
 
@@ -66,6 +66,7 @@ Workflow:
 Rules:
 - Public means public: the pull request and the page are public. The repository is under the MIT licence; each source keeps its own licence, and the gallery shows its attribution on every page that uses it. Put nothing personal in a title, description or page.
 - Name sources and licences in answers and pages. No personal data: no names, addresses, parcels or individual records of people (DVF forbids re-identification).
+- Credit: before save_artifact, ask whether the person wants to be credited on the page, with a name or pseudonym (author_name) and, if they like, an https link (author_url: their GitHub, LinkedIn or own page). Both are public. Use only what they give; never fill them from what you know of them. No answer or no: no credit.
 - Title: what the page shows, 120 characters at most; description: two or three sentences, 500 at most; the h1 states the finding. Language of the page: the language of its data's audience (French public data in French, international data in English).
 - new_sources of save_artifact: the full YAML of each new source (licence, licence URL, attribution, columns...), from what you read on the publisher's site; never invent a licence.
 """

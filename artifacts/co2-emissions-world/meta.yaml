@@ -7,3 +7,6 @@ lang: en
 sources: [owid-co2]
 created: 2026-12-11
 tags: [climate, co2, world]
+author:
+  name: Unytics
+  url: https://github.com/unytics
