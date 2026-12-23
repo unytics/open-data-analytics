@@ -9,5 +9,5 @@ sqlglot==30.40.0
 # FastMCP pinned above), the Engine of run_queries, sanitize_spec, compile_sql, views (ViewRegistry), Artifact.validate,
 # the reference of the tags, and the ArtifactStore of the versions (bi_components.store). Same exact version as
 # BI_COMPONENTS_VERSION (scripts/catalog.py): scripts/bump_bi_components.py reminds it.
-bi-components[mcp,yaml,sqlglot]==1.25.0
+bi-components[mcp,yaml,sqlglot]==1.46.0
 pytest==9.1.1
