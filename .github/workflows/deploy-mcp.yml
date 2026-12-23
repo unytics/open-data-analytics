@@ -120,10 +120,13 @@ jobs:
           # background task, no scheduler; MCP runs stateless with JSON answers, and the query timers, the download
           # cache eviction and the votes all run inside the request. --cpu-boost gives more CPU while an instance
           # starts (cold starts, since none is kept when idle), billed only during that startup.
+          # Timeout 150 s: the longest call is a download (60 s, ODA download_timeout_s) then a query (30 s); some
+          # requests stayed open until the 300 s of the previous timeout and were billed for all of it (the log of each
+          # MCP request, requestlog.py, tells which ones).
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
             --service-account "$RUNTIME_ACCOUNT@$PROJECT_ID.iam.gserviceaccount.com" --port 8080 \
             --min-instances 0 --max-instances 2 --concurrency 20 \
-            --cpu 2 --memory 4Gi --timeout 300 --cpu-throttling --cpu-boost \
+            --cpu 2 --memory 4Gi --timeout 150 --cpu-throttling --cpu-boost \
             --set-env-vars "$envs" --update-secrets "$secrets" --quiet
           # The secrets opendata-mcp-github-token (the GitHub token of save_artifact), opendata-mcp-turnstile-secret and
           # opendata-mcp-origin-auth (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads

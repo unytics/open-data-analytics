@@ -49,6 +49,7 @@ from .engine import LIMITS, DashboardEngine, Engine, Refused
 from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
 from .limits import RateLimits
+from .requestlog import RequestLog
 from .origin import OriginAuth
 from .repo import BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, check_artifact, check_source, table_name
 from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
@@ -126,7 +127,9 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         # The description (when to call it, the topics of the catalog) is search_sources_description of texts.py
         found = [describe_source(repo, sid, source, site) for sid, source in repo.search(text)]
         note = (f"{len(found)} source(s). Read a table with query: select ... from <table>."
-                if found else "No source of the catalog matches: look for an open dataset on the internet, then read it with query by its https URL.")
+                if found else "No source of the catalog matches: look for an open dataset on the internet, then read it with query by its https URL. "
+                "A dashboard on it can later be proposed to the gallery with the dataset as a new source (new_sources of save_artifact): "
+                "the catalog grows this way.")
         return ToolResult(content=_text(json.dumps(found, ensure_ascii=False, default=str) + "\n" + note),
                           structured_content={"sources": found})
 
@@ -386,8 +389,10 @@ def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
                 *api.routes(settings, store if community else None, lambda: published, verifier=verifier),
                 Mount("/", app=mcp_app)],
         lifespan=mcp_app.lifespan,
-        # Only the Worker of opendata.unytics.io, when ORIGIN_AUTH is set (origin.py); the health checks stay open
-        middleware=[Middleware(OriginAuth, secret=settings.origin_auth, open_paths=health_paths)],
+        # Only the Worker of opendata.unytics.io, when ORIGIN_AUTH is set (origin.py); the health checks stay open.
+        # Then one log line when each MCP request starts and ends (requestlog.py): method, tool, status, duration.
+        middleware=[Middleware(OriginAuth, secret=settings.origin_auth, open_paths=health_paths),
+                    Middleware(RequestLog, path=settings.mcp_path)],
     )
 
 
