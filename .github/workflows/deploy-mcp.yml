@@ -100,7 +100,7 @@ jobs:
           TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
           ORIGIN_AUTH_SECRET: ${{ secrets.ORIGIN_AUTH_SECRET }}
         run: |
-          envs="PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2"
+          envs="PUBLIC_URL=$PUBLIC_URL,SITE_URL=$SITE_URL,ODA_DUCKDB_MEMORY=1GB,ODA_DUCKDB_THREADS=2,ODA_PROCESS_MEMORY=3000MB"
           secrets="GITHUB_TOKEN_ODA=opendata-mcp-github-token:latest"
           if [ -n "$TURNSTILE_SITE_KEY" ]; then
             envs="$envs,ODA_FIRESTORE_DATABASE=opendata,ODA_GCP_PROJECT=$PROJECT_ID"
@@ -114,7 +114,10 @@ jobs:
             echo "::notice::No ORIGIN_AUTH_SECRET yet (Terraform): the server also answers calls made straight to Cloud Run"
           fi
           # Memory: DuckDB is capped at 1 GB (ODA_DUCKDB_MEMORY), the download cache lives in /tmp, which Cloud Run
-          # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. Two instances at most, none when idle.
+          # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. The writable memory of the process is
+          # capped at 3000 MB (ODA_PROCESS_MEMORY, hardening.py: RLIMIT_DATA), which with the 1 GiB of /tmp stays under
+          # the 4 GiB of the instance: a query that builds a huge value outside DuckDB's buffers gets "Out of Memory"
+          # instead of the instance being killed with every request in flight. Two instances at most, none when idle.
           # Billing: request-based (--cpu-throttling): CPU is allocated, and billed, only while a request is being
           # processed, not for the whole life of an idle instance. The server does nothing outside a request: no
           # background task, no scheduler; MCP runs stateless with JSON answers, and the query timers, the download

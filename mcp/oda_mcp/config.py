@@ -43,6 +43,8 @@ class Settings:
 
     # query and run_queries: DuckDB
     duckdb_memory: str = "1GB"
+    # The writable memory of the whole process (hardening.py), below the memory of the instance; None: no cap
+    process_memory: str | None = None
     duckdb_threads: int = 2
     query_timeout_s: int = 30
     max_query_rows: int = 500           # rows query gives the model
@@ -88,6 +90,7 @@ def from_env() -> Settings:
         gcp_project=os.environ.get("ODA_GCP_PROJECT") or None,
         cache_dir=Path(os.environ.get("ODA_CACHE_DIR") or defaults.cache_dir),
         duckdb_memory=os.environ.get("ODA_DUCKDB_MEMORY") or defaults.duckdb_memory,
+        process_memory=os.environ.get("ODA_PROCESS_MEMORY") or None,
         duckdb_threads=_int("ODA_DUCKDB_THREADS", defaults.duckdb_threads),
         query_timeout_s=_int("ODA_QUERY_TIMEOUT_S", defaults.query_timeout_s),
         max_download_bytes=_int("ODA_MAX_DOWNLOAD_BYTES", defaults.max_download_bytes),
