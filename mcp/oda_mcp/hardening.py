@@ -9,6 +9,7 @@ configuration locked; tests/test_sandbox.py). Two things are left to the process
   which Cloud Run then kills with every request in flight. `limit_memory` caps the writable memory of the process
   (RLIMIT_DATA): an allocation past it fails, DuckDB answers "Out of Memory Error" to that query, and the server goes on.
   Set from ODA_PROCESS_MEMORY (deploy-mcp.yml: below the memory of the instance); none when unset (locally, tests).
+  It needs a Linux kernel: Cloud Run gen2 (deploy-mcp.yml); gen1 (gVisor) does not count mmap in RLIMIT_DATA.
 - **Secrets in the environment.** The GitHub token, the Turnstile secret and the origin secret come from Secret Manager
   as environment variables, read once into Settings. `forget_secrets` removes them from the environment afterwards, so
   that nothing started later (a function or an extension of a future DuckDB, a library, a child process) can read them
