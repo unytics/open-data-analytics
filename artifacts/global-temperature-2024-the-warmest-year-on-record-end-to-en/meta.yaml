@@ -1,0 +1,14 @@
+id: global-temperature-2024-the-warmest-year-on-record-end-to-en
+title: 'Global temperature: 2024 the warmest year on record (end-to-end test)'
+description: Annual global mean surface temperature anomaly from NASA GISTEMP and GCAG. End-to-end test of a source
+  added with add_source, not to be merged.
+lang: en
+sources:
+- e2e-test-global-temperature
+created: 2026-12-24
+tags:
+- climate
+- test
+author:
+  name: Unytics
+  url: https://github.com/unytics

@@ -1,0 +1,14 @@
+<style>.note{color:color-mix(in srgb,CanvasText 65%,transparent)}</style>
+<source-table name="e2e_test_global_temperature" url="https://raw.githubusercontent.com/datasets/global-temp/main/data/annual.csv" format="csv"></source-table>
+<h1>2024 was the warmest year on record, 1.28 °C above the 1951–1980 average</h1>
+<p>Annual global mean surface temperature anomaly, land and ocean, from NASA GISTEMP (since 1880) and the GCAG series (since 1850), as packaged by the datasets project. End-to-end test of a source added with add_source.</p>
+<source-view name="global_temp">select Source, Year, Mean, make_date(Year::int, 1, 1) as date, (floor(Year / 10) * 10)::int as decade from e2e_test_global_temperature</source-view>
+<bi-row>
+  <score-card title="2024, GISTEMP (°C)" table="global_temp" measure="max(case when Source = 'GISTEMP' and Year = 2024 then Mean end)" format="#,##0.00"></score-card>
+  <score-card title="2025, GISTEMP (°C)" table="global_temp" measure="max(case when Source = 'GISTEMP' and Year = 2025 then Mean end)" format="#,##0.00"></score-card>
+  <score-card title="2016–2025 average, GISTEMP (°C)" table="global_temp" measure="avg(case when Source = 'GISTEMP' and Year between 2016 and 2025 then Mean end)" format="#,##0.00"></score-card>
+  <score-card title="Years at +1 °C or more, GISTEMP" table="global_temp" measure="sum(case when Source = 'GISTEMP' and Mean >= 1 then 1 else 0 end)" format="int"></score-card>
+</bi-row>
+<line-chart title="Annual anomaly (°C), by series" table="global_temp" measure="avg(Mean) as Anomaly" by="date" breakdown-by="Source" format="dec" height="300px" reference="0:1951–1980 average"></line-chart>
+<bar-chart title="Average anomaly by decade, GISTEMP (°C)" table="global_temp" measure="avg(case when Source = 'GISTEMP' then Mean end) as Anomaly" by="decade" sort-by="decade" format="dec" height="260px"></bar-chart>
+<p class="note">Anomalies against the base period of each series (GISTEMP: 1951–1980). The last year can be partial (GCAG 2026: January to July). Sources: NASA GISTEMP (public domain); datasets/global-temp, CC BY 4.0.</p>
