@@ -5,7 +5,7 @@ from starlette.testclient import TestClient
 from oda_mcp.server import create_app
 
 HEADERS = {"accept": "application/json, text/event-stream"}
-TOOLS = ("search_sources", "query", "bi_components_reference", "run_queries", "save_artifact")
+TOOLS = ("search_sources", "query", "bi_components_reference", "run_queries", "save_artifact", "add_source")
 
 
 def initialize(client, version="2025-11-25"):

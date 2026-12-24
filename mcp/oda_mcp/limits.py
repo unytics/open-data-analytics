@@ -95,6 +95,9 @@ class RateLimits(Middleware):
         elif tool == "save_artifact":
             hit(tool, address, s.save_per_hour, 3600)
             hit(tool, ALL, s.save_per_day_all, 86_400)
+        elif tool == "add_source":
+            hit(tool, address, s.add_source_per_day, 86_400)
+            hit(tool, ALL, s.add_source_per_day_all, 86_400)
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> ToolResult:
         tool = context.message.name
