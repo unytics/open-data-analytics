@@ -49,6 +49,7 @@ from .config import Settings, from_env
 from .engine import LIMITS, DashboardEngine, Engine, Refused
 from .fetch import Fetcher, FetchError
 from .github import GitHubError, GitHubWriter
+from .hardening import forget_secrets, limit_memory
 from .limits import RateLimits
 from .requestlog import RequestLog
 from .origin import OriginAuth
@@ -533,7 +534,11 @@ def create_pending(settings: Settings) -> PendingStore:
 
 
 def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
-    settings = settings or from_env()
+    if settings is None:
+        # The server itself (uvicorn): its secrets read, then gone from the environment; its memory capped (hardening.py)
+        settings = from_env()
+        forget_secrets()
+        limit_memory(settings.process_memory)
     writer = kwargs.pop("writer", None)
     if writer is None and settings.github_token:
         writer = GitHubWriter.from_token(settings.github_token, settings.repository)

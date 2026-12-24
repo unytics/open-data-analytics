@@ -206,8 +206,9 @@ class Engine:
     def _clean(self, error: Exception) -> str:
         """The message of DuckDB without the paths of the server."""
         message = " ".join(str(error).split())
-        for folder in (str(self.settings.cache_dir), str(self.repo.root)):
-            message = message.replace(folder, "")
+        for folder in (str(self.settings.cache_dir), str(self.repo.root), str(Path.home())):
+            if len(folder) > 1:
+                message = message.replace(folder, "")
         return message[:600]
 
     # --- query: SQL of the model ---------------------------------------------------------------------------------

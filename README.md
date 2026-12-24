@@ -369,7 +369,17 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
   no access to the local disk except the files the server downloaded itself (`allowed_paths`, then
   `enable_external_access=false` and `lock_configuration`); no extension loading; 1 GB of memory, 2 threads, no
   temporary directory; 30 s per query (interrupted); 500 rows and 100,000 characters per result for `query`,
-  2,000 rows per answer of `run_queries`. Server paths never appear in an answer.
+  2,000 rows per answer of `run_queries`. Server paths never appear in an answer. No network either: DuckDB reads
+  only the files `fetch.py` downloaded (no `httpfs`; a URL built by the query, `'https:/' || '/...'`, is refused),
+  so the metadata server, and the token of the runtime account it gives, are out of its reach; no environment
+  variable (`getenv` does not exist in the library), no setting, no secret manager. The expressions of `run_queries`
+  also go through the allowlist of functions of BI Components. Every one of these is tested
+  (`mcp/tests/test_sandbox.py`).
+- **The process** (`mcp/oda_mcp/hardening.py`): its writable memory is capped (`ODA_PROCESS_MEMORY`, 3000 MB on Cloud
+  Run, RLIMIT_DATA): `memory_limit` bounds the buffers of DuckDB only, and a value built by one expression
+  (`repeat('x', 1500000000)`) is allocated outside of them; past the cap that query gets "Out of Memory" and the
+  instance goes on. The secrets (GitHub token, Turnstile, origin) are read once into the settings, then removed from
+  the environment. The container runs as `nobody`.
 - **Calls** per client address (the one Cloudflare saw), per instance: `query` 20 per minute, `run_queries` 120,
   `search_sources` 60, `save_artifact` 5 per hour and 50 per day for everyone together, `add_source` 5 per day and 30
   per day for everyone together. Counted by a middleware of
