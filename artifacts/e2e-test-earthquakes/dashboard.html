@@ -1,0 +1,10 @@
+<style>.note{color:color-mix(in srgb,CanvasText 65%,transparent)}</style>
+<source-table name="usgs_earthquakes_month" url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.csv" format="csv"></source-table>
+<h1>End-to-end test: earthquakes of the past 30 days</h1>
+<p class="note">A test page of the connector, not meant for the gallery. Source: USGS Earthquake Hazards Program.</p>
+<source-view name="quakes">select *, epoch_ms(epoch_ms(time))::date as day from usgs_earthquakes_month where type = 'earthquake'</source-view>
+<bi-row>
+  <score-card title="Earthquakes" table="quakes" measure="count(*)" format="int"></score-card>
+  <score-card title="Magnitude 5 or more" table="quakes" measure="sum(case when mag >= 5 then 1 else 0 end)" format="int"></score-card>
+</bi-row>
+<bar-chart title="Earthquakes of magnitude 4.5 or more per day" table="quakes" measure="sum(case when mag >= 4.5 then 1 else 0 end) as Earthquakes" by="day" format="int" height="260px"></bar-chart>

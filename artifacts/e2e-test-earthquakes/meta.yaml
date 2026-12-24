@@ -1,0 +1,13 @@
+id: e2e-test-earthquakes
+title: 'End-to-end test: earthquakes of the past 30 days'
+description: 'A test of the connector, to be closed without merging: earthquakes of the past 30 days from the USGS
+  feed.'
+lang: en
+sources:
+- usgs-earthquakes-month
+created: 2026-12-24
+tags:
+- earthquakes
+author:
+  name: Unytics
+  url: https://github.com/unytics
