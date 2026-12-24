@@ -22,6 +22,7 @@ votes, reports and counts of the gallery.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import json
 import logging
@@ -535,10 +536,7 @@ def create_pending(settings: Settings) -> PendingStore:
 
 def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
     if settings is None:
-        # The server itself (uvicorn): its secrets read, then gone from the environment; its memory capped (hardening.py)
-        settings = from_env()
-        forget_secrets()
-        limit_memory(settings.process_memory)
+        settings = server_settings()
     writer = kwargs.pop("writer", None)
     if writer is None and settings.github_token:
         writer = GitHubWriter.from_token(settings.github_token, settings.repository)
@@ -571,10 +569,26 @@ def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
     )
 
 
-def __getattr__(name: str) -> Any:  # `uvicorn oda_mcp.server:app` builds the app from the environment
+@functools.cache
+def server_settings() -> Settings:
+    """The settings of the server itself, read once from the environment: its secrets then leave the environment and
+    its memory is capped (hardening.py). Read once, because the environment no longer holds the secrets afterwards:
+    uvicorn reads `app` more than once."""
+    settings = from_env()
+    forget_secrets()
+    limit_memory(settings.process_memory)
+    return settings
+
+
+@functools.cache
+def _app() -> Starlette:
+    logging.basicConfig(level=logging.INFO)
+    return create_app()
+
+
+def __getattr__(name: str) -> Any:  # `uvicorn oda_mcp.server:app` builds the app from the environment, once
     if name == "app":
-        logging.basicConfig(level=logging.INFO)
-        return create_app()
+        return _app()
     raise AttributeError(name)
 
 
