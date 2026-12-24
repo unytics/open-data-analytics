@@ -54,6 +54,7 @@ from .requestlog import RequestLog
 from .origin import OriginAuth
 from .repo import (BI_COMPONENTS_VERSION, ID_RE, SOURCE_FIELDS, Repository, author_problems, check_artifact, check_source,
                    table_name)
+from .pending import MAX_PENDING, MemoryPending, PendingCatalog, PendingStore, new_entry
 from .store import ArtifactStore, CompositeStore, GitHubPublisher, MemoryRecords
 from .texts import (CONNECTOR, DESCRIPTION, SERVER_NAME, SERVER_VERSION, describe_source, icons, instructions, reference,
                     search_sources_description)
@@ -98,8 +99,13 @@ class RunQueriesWords(Transform):
 
 
 def create_server(settings: Settings, *, repo: Repository | None = None, writer: GitHubWriter | None = None,
-                  fetcher: Fetcher | None = None, store: ArtifactStore | None = None) -> FastMCP:
+                  fetcher: Fetcher | None = None, store: ArtifactStore | None = None,
+                  pending: PendingStore | None = None) -> FastMCP:
     repo = repo or Repository()
+    # The pending sources of add_source (pending.py): read by every tool as the catalog until merged and deployed
+    pending_catalog = PendingCatalog(pending if pending is not None else MemoryPending(), lambda: repo.deployed,
+                                     getattr(writer, "pull_request_state", None))
+    repo.pending = pending_catalog.sources
     if store is None and writer is not None:
         store = CompositeStore(MemoryRecords(), GitHubPublisher(writer, settings.base_branch))
     fetcher = fetcher or Fetcher(settings.cache_dir, max_bytes=settings.max_download_bytes, timeout=settings.download_timeout_s,
@@ -136,8 +142,8 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
         found = [describe_source(repo, sid, source, site) for sid, source in repo.search(text)]
         note = (f"{len(found)} source(s). Read a table with query: select ... from <table>."
                 if found else "No source of the catalog matches: look for an open dataset on the internet, then read it with query by its https URL. "
-                "A dashboard on it can later be proposed to the gallery with the dataset as a new source (new_sources of save_artifact): "
-                "the catalog grows this way.")
+                "To build a dashboard on it, register it with add_source: it becomes a table of the catalog at once (its pull request "
+                "is reviewed meanwhile), and the catalog grows this way.")
         return ToolResult(content=_text(json.dumps(found, ensure_ascii=False, default=str) + "\n" + note),
                           structured_content={"sources": found})
 
@@ -196,7 +202,7 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
             return refused("save_artifact is not configured on this server (no GitHub token): the page cannot be published from here. "
                            "Give the person the HTML, and the steps of README.md of github.com/" + settings.repository)
         try:
-            return ToolResult(**_save(settings, repo, writer, store, fetcher, engine, title=title, description=description, html=html,
+            return ToolResult(**_save(settings, repo, writer, store, fetcher, engine, pending_catalog, title=title, description=description, html=html,
                                       sources=sources, new_sources=new_sources, artifact_id=artifact_id, tags=tags,
                                       author_name=author_name, author_url=author_url))
         except ValueError as error:
@@ -205,10 +211,125 @@ def create_server(settings: Settings, *, repo: Repository | None = None, writer:
             log.warning("save_artifact: %s", error)
             return refused(f"GitHub refused the pull request: {error}")
 
+    @mcp.tool(
+        title="Add an open dataset to the catalog (usable at once)",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
+    )
+    def add_source(
+        source: Annotated[dict[str, Any], Field(description="The whole YAML of sources/<id>.yaml as an object, with its id: id (lowercase, dashes), title, description, publisher, homepage, original_url (https, the file itself), format (csv, tsv, json, parquet, csv.gz), size, licence, licence_url, attribution, update_frequency, tags, columns [{name, type, description}] (the names as in the file), notes")],
+    ) -> ToolResult:
+        """Registers an open dataset found on the web as a table of the catalog, usable at once by query and by
+        dashboards (run_queries), before any review: call it when no source of the catalog fits and the person wants a
+        dashboard on a public file, after reading the file with query and the licence on the publisher's site (never
+        invent a licence). The source is public: tell the person. Checks the YAML against the rules of the gallery,
+        reads the file and its columns, then opens a pull request that adds it to the catalog (reviewed like a
+        dashboard). The table stays pending until that pull request is merged (it then stays, under the same name),
+        and is removed if it is closed or not merged within 30 days. A dashboard on it can be proposed with
+        save_artifact, listing it in sources. Returns the table name and the pull request."""
+        if writer is None:
+            return refused("add_source is not configured on this server (no GitHub token): read the file with query by its URL.")
+        try:
+            return ToolResult(**_add_source(settings, repo, writer, fetcher, engine, pending_catalog, source))
+        except (ValueError, Refused) as error:
+            return refused(f"The source was not added. Fix this and call add_source again:\n{error}")
+        except GitHubError as error:
+            log.warning("add_source: %s", error)
+            return refused(f"GitHub refused the pull request: {error}")
+
     return mcp
 
 
-def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: ArtifactStore, fetcher: Fetcher, engine: Engine, *, title: str,
+def _add_source(settings: Settings, repo: Repository, writer: GitHubWriter, fetcher: Fetcher, engine: Engine,
+                pending: PendingCatalog, given: Any) -> dict:
+    """Checks a source, reads its file, opens its pull request and registers it as pending. Raises ValueError."""
+    if not isinstance(given, dict):
+        raise ValueError("source is an object: the YAML of sources/<id>.yaml with its id.")
+    source = dict(given)
+    sid = str(source.pop("id", "") or "")
+    if not ID_RE.match(sid) or len(sid) > 60:
+        raise ValueError(f"id {sid!r}: lowercase words joined by dashes, 60 characters at most.")
+    if sid in repo.deployed:
+        raise ValueError(f"{sid} is already in the catalog (search_sources): use its table, {table_name(sid)}.")
+    entries = pending.entries()
+    if sid in entries:
+        entry = entries[sid]
+        if entry.source.get("original_url") == source.get("original_url"):
+            return _pending_answer(entry, again=True)
+        raise ValueError(f"{sid} is already a pending source, for {entry.source.get('original_url')}: choose another id.")
+    if len(entries) >= MAX_PENDING:
+        raise ValueError("Too many sources are pending review now: try again in a day, or read the file with query.")
+    for key in ("mirror", "mirror_sql", "mirror_refreshed"):
+        if key in source:
+            raise ValueError(f"{key} is written by a maintainer, not by add_source.")
+    unknown = set(source) - set(SOURCE_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown field(s) {', '.join(sorted(unknown))}.")
+    reason = _browser_readable(settings, fetcher, source)
+    source["cors"] = reason is None or not reason.startswith("no CORS")
+    errors = [e for e in check_source(sid, source) if not any(m in e for m in MIRROR_ERRORS)]
+    if errors:
+        raise ValueError("\n".join(errors))
+    # The file, read as its format says, and the columns it declares
+    found = engine.probe(sid, source)
+    declared = [str(c.get("name")) for c in source.get("columns") or [] if isinstance(c, dict)]
+    missing = [name for name in declared if name not in found]
+    if missing:
+        raise ValueError(f"columns not in the file: {', '.join(missing)}. The file has: {', '.join(found[:80])}.")
+
+    files = {f"sources/{sid}.yaml": gallery.source_yaml(source)}
+    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:7]
+    branch = f"artifact/source-{sid}-{digest}"
+    title = str(source.get("title") or sid)
+    pr = writer.find_pull_request(branch)
+    if pr is None:
+        if writer.branch_sha(branch) is None:
+            writer.create_branch_with_files(branch, settings.base_branch, files,
+                                            f"Add the source {sid}: {title}\n\nOpened by add_source of the MCP server.")
+        pr = writer.open_pull_request(branch, settings.base_branch,
+                                      f"Add source: {title}" + (" [needs mirror]" if reason else ""),
+                                      _source_pr_body(settings, sid, source, reason),
+                                      ["artifact", "source", *([NEEDS_MIRROR] if reason else [])])
+    entry = new_entry(sid, {**source}, pr, reason)
+    if not pending.add(entry):  # registered meanwhile by another call: the one stored is the one used
+        entry = pending.entries().get(sid, entry)
+    return _pending_answer(entry)
+
+
+def _pending_answer(entry: Any, again: bool = False) -> dict:
+    table = table_name(entry.id)
+    text = ((f"{entry.id} was already registered. " if again else "")
+            + f"Source added: table {table}, usable now by query and by dashboards (run_queries). Pull request: {entry.pr_url}: "
+            f"an automated review checks it, usually within a day; the table stays pending until it is merged (then it stays, "
+            f"under the same name), and is removed if the pull request is closed or not merged by {entry.expires.date().isoformat()}. "
+            f"To propose a dashboard on it, call save_artifact with \"{entry.id}\" in sources.")
+    return {"content": _text(text), "structured_content": {
+        "id": entry.id, "table": table, "status": "pending", "pull_request": entry.pr_url, "expires": entry.expires.date().isoformat(),
+        "needs_mirror": entry.needs_mirror}}
+
+
+def _source_pr_body(settings: Settings, sid: str, source: dict, reason: str | None) -> str:
+    lines = [
+        f"**{source.get('title')}** ({source.get('publisher')})", "", str(source.get("description") or ""), "",
+        f"- Id and table: `{sid}`, `{table_name(sid)}`",
+        f"- Original: {source.get('original_url')} ({source.get('format')})",
+        f"- Licence: {source.get('licence')}, {source.get('licence_url')}",
+        f"- Attribution: {source.get('attribution')}", "",
+        f"Files: `sources/{sid}.yaml`", "",
+    ]
+    if reason:
+        lines += ["### Needs a mirror", "", f"- `{sid}`: {reason}. The review adds `data/{sid}.parquet` with `mirror_sql` "
+                  "(scripts/refresh_mirrors.py) before merging, when the licence and the size allow it.", ""]
+    lines += [
+        f"Opened by `add_source` of the MCP server of the gallery ({settings.public_url}), from a conversation with Claude. "
+        "The source is usable now by the tools of the connector (pending); it joins the catalog once this pull request is "
+        "merged. An automated review checks it (licence, size, readability), usually within a day: it merges it, or "
+        "answers here with what to change. A dashboard pull request that adds the same source is reviewed with it.",
+    ]
+    return "\n".join(lines)
+
+
+def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: ArtifactStore, fetcher: Fetcher, engine: Engine,
+          pending: PendingCatalog | None = None, *, title: str,
           description: str, html: str, sources: list[str], new_sources: list[dict], artifact_id: str | None,
           tags: list[str], author_name: str | None = None, author_url: str | None = None) -> dict:
     """The files of the pull request, checked, then the pull request. Raises ValueError with what to fix."""
@@ -235,7 +356,8 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
         if not ID_RE.match(sid):
             raise ValueError(f"new_sources: id {sid!r} must be lowercase words joined by dashes.")
         if sid in repo.sources:
-            raise ValueError(f"new_sources: {sid} is already in the catalog: list it in sources instead.")
+            what = "a pending source (add_source)" if repo.is_pending(sid) else "in the catalog"
+            raise ValueError(f"new_sources: {sid} is already {what}: list it in sources instead.")
         for key in ("mirror", "mirror_sql", "mirror_refreshed"):
             if key in source:
                 raise ValueError(f"new_sources: {sid}: {key} is written by a maintainer, not by save_artifact.")
@@ -266,6 +388,16 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
     for sid in added:
         if sid not in sids:
             raise ValueError(f"new_sources: {sid} is not read by the page.")
+    # The pending sources it reads (add_source): their YAML goes in this pull request too, so that it stands alone (the
+    # review merges it with the source, and closes the pull request of the source alone)
+    also: dict[str, str] = {}
+    entries = pending.entries() if pending is not None else {}
+    for sid in sids:
+        if sid not in added and repo.is_pending(sid) and sid in entries:
+            added[sid] = dict(entries[sid].source)
+            also[sid] = entries[sid].pr_url
+            if entries[sid].needs_mirror:
+                needs_mirror[sid] = entries[sid].needs_mirror
 
     # The id, and whether it updates a page of the gallery
     aid = (artifact_id or gallery.slug(title)).strip()
@@ -311,7 +443,7 @@ def _save(settings: Settings, repo: Repository, writer: GitHubWriter, store: Art
         "id": aid, "title": title, "files": files, "branch": branch,
         "commit_message": f"{verb} the dashboard {aid}: {title}\n\nOpened by save_artifact of the MCP server.",
         "pr_title": f"{verb} dashboard: {title}" + (" [needs mirror]" if needs_mirror else ""),
-        "pr_body": _pr_body(settings, aid, meta, every, added, needs_mirror, files),
+        "pr_body": _pr_body(settings, aid, meta, every, added, needs_mirror, files, also),
         "labels": ["artifact", *([NEEDS_MIRROR] if needs_mirror else [])],
     })
     if getattr(store, "last_error", None):
@@ -346,13 +478,15 @@ def _browser_readable(settings: Settings, fetcher: Fetcher, source: dict) -> str
     return None
 
 
-def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict, needs_mirror: dict, files: dict) -> str:
+def _pr_body(settings: Settings, aid: str, meta: dict, every: dict, added: dict, needs_mirror: dict, files: dict,
+             also: dict[str, str] | None = None) -> str:
+    also = also or {}
     lines = [
         f"**{meta['title']}**", "", meta["description"], "",
         f"- Page, once merged: {settings.site_origin}/artifacts/{aid}/",
         f"- Language: {meta['lang']}; BI Components {BI_COMPONENTS_VERSION}",
         "- Sources:",
-        *(f"  - `{sid}`{' (new)' if sid in added else ''}: {every[sid].get('title')} ({every[sid].get('publisher')}), "
+        *(f"  - `{sid}`{' (new, also proposed alone in ' + also[sid] + ')' if sid in also else ' (new)' if sid in added else ''}: {every[sid].get('title')} ({every[sid].get('publisher')}), "
           f"{every[sid].get('licence')}, {every[sid].get('original_url')}" for sid in meta["sources"]),
         "", "Files: " + ", ".join(f"`{f}`" for f in sorted(files)), "",
     ]
@@ -386,6 +520,18 @@ def create_store(settings: Settings, writer: GitHubWriter | None) -> CompositeSt
     return CompositeStore(records, publisher, report_threshold=settings.report_threshold)
 
 
+def create_pending(settings: Settings) -> PendingStore:
+    """Where the pending sources of add_source are kept: Firestore when ODA_FIRESTORE_DATABASE is set (Cloud Run: every
+    instance sees them), else memory."""
+    if settings.firestore_database:
+        from .firestore import FirestorePending, metadata_project
+        project = settings.gcp_project or metadata_project()
+        if project:
+            return FirestorePending(project, settings.firestore_database)
+        log.warning("ODA_FIRESTORE_DATABASE is set but the project is unknown: the pending sources stay in memory")
+    return MemoryPending()
+
+
 def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
     settings = settings or from_env()
     writer = kwargs.pop("writer", None)
@@ -399,7 +545,8 @@ def create_app(settings: Settings | None = None, **kwargs: Any) -> Starlette:
     # restart and differ between instances); the tests turn them on with the memory store
     in_memory = kwargs.pop("community_in_memory", False)
     community = bool(settings.turnstile_secret) and (in_memory or not isinstance(getattr(store, "records", None), MemoryRecords))
-    mcp = create_server(settings, repo=repo, writer=writer, store=store if writer is not None else None, **kwargs)
+    pending = kwargs.pop("pending", None) or create_pending(settings)
+    mcp = create_server(settings, repo=repo, writer=writer, store=store if writer is not None else None, pending=pending, **kwargs)
     mcp_app = mcp.http_app(path=settings.mcp_path, stateless_http=True, json_response=True)
 
     async def health(_: Request) -> JSONResponse:

@@ -339,9 +339,10 @@ is redeployed after each merge that changes them.
 | `query(sql)` | One DuckDB `SELECT` on the server, over the tables of the catalog (by table name) and over public https files (`read_csv_auto('https://...')`, `read_parquet`, `read_json_auto`). Gives at most 500 rows to the model. |
 | `bi_components_reference()` | The reference of the BI Components tags for this server (from the Python package of the same version), the rules of a page of the gallery, a page to start from, and the tables with their columns. A tool, not a resource: clients do not all read resources, and it is too long for the instructions of the server. |
 | `run_queries(queries)` | The query contract of BI Components (`claude-mcp` connector; contract 2 since 1.19.0: each query and answer says `contract: 2`, an answer describes its rows in `columns`, a query of another contract or of none is refused): a dashboard drawn as a Claude artifact, with no source tag, calls it to compute its figures on the catalog. The tool of the Python package (`bi_components.mcp.create_mcp_server`, `tools=[]`: `run_queries` only), on the DuckDB of the catalog (`DashboardEngine` of `mcp/oda_mcp/engine.py`), with its `ToolLimits`; checked with `sanitize_spec`, `compile_sql` and views (`ViewRegistry`). Open data: no rights (`caller=lambda request: Caller(rights=None)`). |
+| `add_source(source)` | Registers an open dataset found on the web as a **pending source**, usable at once by `query`, `run_queries` (the dashboards of Claude artifacts) and `search_sources` (`status: pending`) under its table name: checks its YAML with the rules of `sources/<id>.yaml` (`check_source` of `scripts/validate.py`), reads the file through `fetch.py` and checks the columns it declares, opens a pull request with `sources/<id>.yaml` (branch `artifact/source-<id>-<hash7>`, labels `artifact`, `source`, and `needs-mirror` when browsers cannot read it), and keeps it in Firestore (`pending_sources/{id}`, `mcp/oda_mcp/pending.py`). Merged and deployed, the source of the catalog takes over under the same name; its pull request closed, or 30 days without merge, the pending source is removed. 100 pending at most; 5 per day per address, 30 per day for everyone. A dashboard on it, proposed with `save_artifact`, carries the source in its own pull request (the review then closes the source's one). |
 | `save_artifact(...)` | Takes the whole page Claude wrote, extracts its fragment (the content of `<body>`, the `<style>` and inline scripts of `<head>`; no script file), adds the `<source-table>` elements of the catalog, checks it with the rules of the gallery (`check_artifact` of `scripts/validate.py`, and `Artifact(html).validate` of BI Components), creates the branch `artifact/<id>-<hash7>`, commits `dashboard.html`, `meta.yaml` and any new `sources/<id>.yaml`, and opens a pull request. It never merges. Answers the address of the pull request and the future address of the page. |
 
-The server is the FastMCP that `create_mcp_server` of BI Components returns, with the four other tools added to it
+The server is the FastMCP that `create_mcp_server` of BI Components returns, with the five other tools added to it
 (`mcp/oda_mcp/server.py`). The server presents itself as **Open Data Analytics** (`serverInfo`: name `open-data-analytics`, title, version,
 description, `websiteUrl` https://opendata.unytics.io, and `icons`: `favicon.svg` and `apple-touch-icon.png` of the
 site). Its instructions (`mcp/oda_mcp/texts.py`) give the model the whole path: the catalog first, then the internet
@@ -350,7 +351,8 @@ artifact written with BI Components (`bi_components_reference`, then `run_querie
 `save_artifact` only when the person asks or agrees, after saying it will be public, and give them the pull request
 and the future address of the page.
 
-New sources: `save_artifact` accepts them (`new_sources`, the YAML of `sources/<id>.yaml`). One that browsers cannot
+New sources: `add_source` registers one at once (pending, above), and `save_artifact` accepts them too (`new_sources`,
+the YAML of `sources/<id>.yaml`; the dashboard then cannot run in Claude before the merge). One that browsers cannot
 read as it is (no CORS header, `csv.gz`, or over 25 MB) is accepted but marked: label `needs-mirror`, `[needs
 mirror]` in the title, the reason in the body. `ci` stays red for a source without CORS or in csv.gz until a
 maintainer adds its mirror (`needs mirror:` errors of `validate.py`); a heavy one renders, slowly, and the label
@@ -369,7 +371,8 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
   temporary directory; 30 s per query (interrupted); 500 rows and 100,000 characters per result for `query`,
   2,000 rows per answer of `run_queries`. Server paths never appear in an answer.
 - **Calls** per client address (the one Cloudflare saw), per instance: `query` 20 per minute, `run_queries` 120,
-  `search_sources` 60, `save_artifact` 5 per hour and 50 per day for everyone together. Counted by a middleware of
+  `search_sources` 60, `save_artifact` 5 per hour and 50 per day for everyone together, `add_source` 5 per day and 30
+  per day for everyone together. Counted by a middleware of
   FastMCP before the tool runs (`RateLimits` of `mcp/oda_mcp/limits.py`).
 - **GitHub**: a token limited to this repository (contents and pull requests), read from Secret Manager, never
   logged or returned; `save_artifact` writes only to `artifact/*` branches and opens pull requests: no code path

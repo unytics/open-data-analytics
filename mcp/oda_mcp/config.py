@@ -61,6 +61,8 @@ class Settings:
     search_per_minute: int = 60
     save_per_hour: int = 5
     save_per_day_all: int = 50
+    add_source_per_day: int = 5
+    add_source_per_day_all: int = 30
     downloads_per_hour: int = 40
 
     @property

@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Callable
 
 from .config import REPO_ROOT
 
@@ -27,27 +28,41 @@ table_name = catalog.table_name
 @dataclass
 class Repository:
     root: Path = REPO_ROOT
+    # The pending sources of add_source (pending.py: PendingCatalog.sources), not merged yet: the tools read them as
+    # the catalog, the deployed sources winning on the same id
+    pending: Callable[[], dict[str, dict]] | None = field(default=None, repr=False)
 
     @cached_property
-    def sources(self) -> dict[str, dict]:
+    def deployed(self) -> dict[str, dict]:
+        """The sources of sources/*.yaml, as deployed with the server."""
         return catalog.load_sources()
+
+    @property
+    def sources(self) -> dict[str, dict]:
+        """The catalog the tools see: the deployed sources, then the pending ones."""
+        if self.pending is None:
+            return self.deployed
+        return {**{sid: s for sid, s in self.pending().items() if sid not in self.deployed}, **self.deployed}
+
+    def is_pending(self, sid: str) -> bool:
+        return sid not in self.deployed and sid in self.sources
 
     @cached_property
     def artifacts(self) -> dict[str, dict]:
         return catalog.load_artifacts()
 
-    @cached_property
+    @property
     def tables(self) -> dict[str, str]:
         """Table name -> source id."""
         return {table_name(sid): sid for sid in self.sources}
 
     def mirror_path(self, sid: str) -> Path | None:
-        mirror = self.sources.get(sid, {}).get("mirror")
+        mirror = self.deployed.get(sid, {}).get("mirror")
         path = self.root / mirror if mirror else None
         return path if path and path.exists() else None
 
     def mirror_url(self, sid: str, site_url: str) -> str | None:
-        mirror = self.sources.get(sid, {}).get("mirror")
+        mirror = self.deployed.get(sid, {}).get("mirror")
         return f"{site_url.rstrip('/')}/{mirror}" if mirror else None
 
     def used_by(self, sid: str) -> list[str]:
@@ -58,7 +73,8 @@ class Repository:
         first. Every source when `text` is empty."""
         words = [w for w in re.findall(r"\w+", (text or "").lower()) if len(w) > 1]
         scored = []
-        for sid, s in self.sources.items():
+        every = self.sources
+        for sid, s in every.items():
             if not words:
                 scored.append((0, sid))
                 continue
@@ -75,7 +91,7 @@ class Repository:
                         score += weight
             if score:
                 scored.append((-score, sid))
-        return [(sid, self.sources[sid]) for _, sid in sorted(scored)[:limit]]
+        return [(sid, every[sid]) for _, sid in sorted(scored)[:limit]]
 
 
 def check_artifact(aid: str, meta: dict, html: str, sources: dict[str, dict]) -> list[str]:

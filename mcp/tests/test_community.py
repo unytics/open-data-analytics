@@ -147,6 +147,11 @@ class FakeFirestore:
             return 200, {"name": name, "fields": self.docs[name]}
         if method == "GET" and name.endswith("/artifacts"):
             return 200, {"documents": [{"name": k, "fields": v} for k, v in self.docs.items() if k.count("/") == 6]}
+        if method == "GET" and name.endswith("/pending_sources"):
+            return 200, {"documents": [{"name": k, "fields": v} for k, v in self.docs.items() if k.startswith(name + "/")]}
+        if method == "DELETE":
+            self.docs.pop(name, None)
+            return 200, {}
         if method == "GET" and name.endswith("/versions"):
             return 200, {"documents": [{"name": k, "fields": v} for k, v in self.docs.items() if k.startswith(name + "/")]}
         return 404, {"error": {"status": "NOT_FOUND", "message": "no document"}}
@@ -394,3 +399,18 @@ def test_the_fingerprint_is_salted_and_per_artifact():
     a = api.fingerprint(key, "203.0.113.7", "ua", "x")
     assert a != api.fingerprint(key, "203.0.113.7", "ua", "y") != api.fingerprint(api.fingerprint_key("other"), "203.0.113.7", "ua", "x")
     assert "203" not in a and len(a) == 40
+
+
+def test_firestore_pending_sources():
+    from oda_mcp.firestore import FirestorePending
+    from oda_mcp.pending import new_entry
+    fake = FakeFirestore()
+    store = FirestorePending("p", "opendata", token=lambda: "token", transport=fake)
+    entry = new_entry("city-counts", {"title": "City counts", "columns": [{"name": "n"}]},
+                      {"html_url": "https://github.com/o/r/pull/7", "number": 7}, "no CORS header")
+    assert store.add(entry) is True
+    assert store.add(entry) is False  # one document per id: the precondition refuses a second one
+    [read] = store.entries()
+    assert read == entry
+    store.remove("city-counts")
+    assert store.entries() == []

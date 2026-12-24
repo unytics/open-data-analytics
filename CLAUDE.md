@@ -33,14 +33,17 @@ Rules:
   re-identification). Only open data that may be redistributed gets a mirror; keep mirrors small (< 5 MB).
 - Never name any customer or user of BI Components, anywhere (code, data, commits, pull requests).
 - MCP server (`mcp/`): the FastMCP of `bi_components.mcp.create_mcp_server` with `tools=[]`: `run_queries` only (the
-  library's tool, on `DashboardEngine` of `engine.py`, limits `engine.LIMITS`), ODA's four tools added to it, the
+  library's tool, on `DashboardEngine` of `engine.py`, limits `engine.LIMITS`), ODA's five tools added to it, the
   limits per address a middleware (`limits.RateLimits`); the name and input (`queries`) of `run_queries` are a contract with
   published dashboards: never change them. Its queries and answers follow the answer contract of the pinned
   BI Components (contract 2 since 1.19.0: `contract: 2` in each, `columns` in answers): a page on another contract,
   or none, is refused with a message; change them only by moving BI Components. Its rules of a page come from `scripts/validate.py` (`check_artifact`), never a copy; the
   page skeleton models get is in `mcp/oda_mcp/texts.py` (keep it valid: a test checks it). `save_artifact` takes the
   whole page Claude wrote and writes its fragment (`gallery.gallery_fragment`) to `dashboard.html`. `save_artifact` opens
-  pull requests on `artifact/*` branches and never merges; no code or workflow writes to `main`. No token in code
+  pull requests on `artifact/*` branches and never merges; no code or workflow writes to `main`. `add_source` registers
+  an open dataset as a pending source (`mcp/oda_mcp/pending.py`, Firestore `pending_sources`): usable at once by every
+  tool under its table name, its pull request (`sources/<id>.yaml`, labels `artifact` and `source`) reviewed meanwhile;
+  removed when that pull request is closed or after 30 days unmerged; the deployed catalog wins on the same id. No token in code
   or logs. External URLs go through `mcp/oda_mcp/fetch.py` only (SSRF guards).
 - Check before a pull request: `python scripts/validate.py && python -m pytest -q && python -m pytest -q mcp/tests
   && node --test tests/worker.test.mjs && python scripts/build_site.py && node scripts/render.mjs

@@ -1,7 +1,7 @@
 """Pull requests on the repository of the gallery, through the REST API of GitHub.
 
-`GitHubWriter` does four things and no more: read a file of the base branch, create a branch, commit files on it
-(one commit, through the Git data API), and open a pull request (with a label when it can). It has no method that
+`GitHubWriter` does five things and no more: read a file of the base branch, read the state of a pull request, create a
+branch, commit files on it (one commit, through the Git data API), and open a pull request (with a label when it can). It has no method that
 merges, pushes to the base branch or deletes anything: the daily review of the gallery merges (README.md), and the ruleset of `main`
 (pull request and the `ci` check required) refuses anything else anyway.
 
@@ -95,6 +95,13 @@ class GitHubWriter:
         owner = self.repo.split("/")[0]
         found = self._call("GET", f"/pulls?state=open&head={owner}:{branch}")
         return found[0] if isinstance(found, list) and found else None
+
+    def pull_request_state(self, number: int) -> str | None:
+        """"open", "closed" (without merge) or "merged"; None when there is no such pull request."""
+        found = self._call("GET", f"/pulls/{int(number)}", ok404=True)
+        if not isinstance(found, dict):
+            return None
+        return "merged" if found.get("merged_at") else str(found.get("state") or "") or None
 
     def create_branch_with_files(self, branch: str, base: str, files: dict[str, str], message: str) -> str:
         """Creates `branch` from `base` with one commit that writes `files` ({path: text}). Returns its sha."""

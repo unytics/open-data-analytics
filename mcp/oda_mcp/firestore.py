@@ -10,6 +10,7 @@ Documents (database ODA_FIRESTORE_DATABASE, `opendata`, created by Terraform in 
                                         pr_url, commit_sha; html and metadata_json when they say more than that
     artifacts/{id}/votes/{fingerprint}  created
     artifacts/{id}/reports/{fingerprint} reason, created
+    pending_sources/{id}                the sources registered by add_source, until merged (pending.py)
 
 A fingerprint is a salted hash (api.py): no address, no user agent, nothing that names a person is stored.
 
@@ -377,3 +378,23 @@ class FirestoreRecords(_Firestore, StoredVersions):
             if not token:
                 break
         return found
+
+
+class FirestorePending(_Firestore):
+    """The pending sources of add_source (pending.py), one document each: pending_sources/{id}."""
+
+    def add(self, entry: Any) -> bool:
+        from .pending import to_fields
+        done, _ = self._commit([{"update": {"name": self._name("pending_sources", entry.id),
+                                            "fields": {k: encode(v) for k, v in to_fields(entry).items()}},
+                                 "currentDocument": {"exists": False}}])
+        return done
+
+    def entries(self) -> list[Any]:
+        from .pending import MAX_PENDING, from_fields
+        _, answer = self._call("GET", f"{self._name('pending_sources')}?pageSize={MAX_PENDING * 2}")
+        found = [from_fields(fields_of(d)) for d in (answer or {}).get("documents", [])]
+        return [entry for entry in found if entry is not None]
+
+    def remove(self, sid: str) -> None:
+        self._call("DELETE", self._name("pending_sources", sid), ok=(200, 404))

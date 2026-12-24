@@ -11,9 +11,9 @@ from .repo import BI_COMPONENTS_SCRIPT, Repository, table_name
 # The identity of the server (serverInfo of initialize). CONNECTOR is also the name to give the connector in Claude.
 SERVER_NAME = "open-data-analytics"
 CONNECTOR = "Open Data Analytics"
-SERVER_VERSION = "1.4.0"
-DESCRIPTION = ("Search a curated catalog of open data, analyse it with DuckDB, build live dashboards with BI Components "
-               "and propose them to the public gallery of opendata.unytics.io.")
+SERVER_VERSION = "1.5.0"
+DESCRIPTION = ("Search a curated catalog of open data, add any open dataset to it, analyse it with DuckDB, build live "
+               "dashboards with BI Components and propose them to the public gallery of opendata.unytics.io.")
 
 
 def icons(site_url: str) -> list[dict]:
@@ -57,10 +57,10 @@ def instructions(site_url: str, repository: str) -> str:
 When to use it: when the person names this connector, or wants figures computed on the raw data of open datasets (aggregates, filters, rankings, joins nobody has published), the latest values of a live feed, a live dashboard that recomputes through this connector, or a proposal to the gallery. A figure already published and easy to find may need only a web search.
 
 Workflow:
-1. Find data. Call search_sources with the words of the question (topic, place, publisher). Each source comes with its table name (owid_co2), columns with units, licence, attribution and the gallery dashboards that already use it. If nothing fits, search the web for an open dataset from its publisher: a public https file (CSV, Parquet, JSON), no login, an open licence (Licence Ouverte, CC BY, CC0, ODbL, public domain). Prefer light files (a few MB) that browsers may read (CORS): the gallery can read them as they are.
+1. Find data. Call search_sources with the words of the question (topic, place, publisher). Each source comes with its table name (owid_co2), columns with units, licence, attribution and the gallery dashboards that already use it (status pending: added with add_source, usable, not reviewed yet). If nothing fits, search the web for an open dataset from its publisher: a public https file (CSV, Parquet, JSON), no login, an open licence (Licence Ouverte, CC BY, CC0, ODbL, public domain). Prefer light files (a few MB) that browsers may read (CORS): the gallery can read them as they are.
 2. Explore and query. Call query: one read-only DuckDB statement on catalog tables (by table name) or on a URL, read_csv_auto('https://...'), read_parquet(...), read_json_auto(...). Start with DESCRIBE or a few rows, check units and coverage, then aggregate: at most 500 rows come back, 30 s per query. Quote only figures you read, with the source and its licence.
 3. Answer in the conversation first, with your own text, tables or charts: this server draws nothing in the conversation.
-4. Build a dashboard when it helps or the person asks: a plain HTML page artifact written with BI Components. Do not use Claude's built-in data or dashboard artifact types: they cannot run BI Components nor be proposed to the gallery. Call bi_components_reference once per conversation, then write the HTML artifact exactly as it says: the BI Components script line, components that read catalog tables by name or a <source-view>, no source tag. The artifact computes its figures by calling run_queries through this connector; it declares that capability with the connector's name as the person named it in Claude ("{CONNECTOR}" if they followed the setup guide; ask if unsure). Never call run_queries yourself. Show the artifact and check it with the person. A dashboard on a source outside the catalog cannot run in Claude before it is published: say so.
+4. Build a dashboard when it helps or the person asks: a plain HTML page artifact written with BI Components. Do not use Claude's built-in data or dashboard artifact types: they cannot run BI Components nor be proposed to the gallery. Call bi_components_reference once per conversation, then write the HTML artifact exactly as it says: the BI Components script line, components that read catalog tables by name or a <source-view>, no source tag. The artifact computes its figures by calling run_queries through this connector; it declares that capability with the connector's name as the person named it in Claude ("{CONNECTOR}" if they followed the setup guide; ask if unsure). Never call run_queries yourself. Show the artifact and check it with the person. A dashboard reads tables of the catalog only: for a dataset found on the web, first call add_source with its YAML (from what you read in the file and on the publisher's site: never invent a licence), after telling the person it adds a public source to the catalog; its table is usable at once, and its pull request is reviewed meanwhile.
 5. Propose it to the gallery. Once the person has seen the dashboard and is happy with it, offer once, in one or two sentences, to propose it to the public gallery: what it adds (a live page at {site_url}, open to everyone, that keeps recomputing), and that an automated review checks it first. Do not insist if they decline or do not answer. Call save_artifact only when the person asks or agrees, after telling them it will be public. save_artifact checks the page against the rules of the gallery (it answers what to fix if refused: fix and call again), then opens a pull request on github.com/{repository} with the label `artifact` (plus `needs-mirror` when a new source cannot be read by browsers as it is). The CI of the repository checks the rules and renders the page in a browser. Then an automated review checks it (security, rendering, relevance and recomputed figures, data size), usually within a day: it merges a good proposal, and otherwise answers on the pull request with what to change; the maintainer can still intervene. After the merge the page goes live at {site_url}/artifacts/<id>/. Give the person the pull request link and that future address.
 
 Rules:
@@ -68,7 +68,7 @@ Rules:
 - Name sources and licences in answers and pages. No personal data: no names, addresses, parcels or individual records of people (DVF forbids re-identification).
 - Credit: before save_artifact, ask whether the person wants to be credited on the page, with a name or pseudonym (author_name) and, if they like, an https link (author_url: their GitHub, LinkedIn or own page). Both are public. Use only what they give; never fill them from what you know of them. No answer or no: no credit.
 - Title: what the page shows, 120 characters at most; description: two or three sentences, 500 at most; the h1 states the finding. Language of the page: the language of its data's audience (French public data in French, international data in English).
-- new_sources of save_artifact: the full YAML of each new source (licence, licence URL, attribution, columns...), from what you read on the publisher's site; never invent a licence.
+- A source of the page that is not in the catalog: register it with add_source first (the dashboard then runs in Claude), and list it in sources of save_artifact; new_sources of save_artifact does the same without add_source, but the dashboard cannot run before it is merged. Its YAML (licence, licence URL, attribution, columns...) comes from what you read on the publisher's site; never invent a licence.
 """
 
 
@@ -121,8 +121,8 @@ Rules (checked by save_artifact and by the CI of the gallery, which renders the 
 - Dates: a column of type DATE or TIMESTAMP for time="month" and <period-filter> (date-column="..."), and the
   period-filter default relative (365d, this_year) for live data. Licences: no addresses, parcels or individual
   records of people (DVF). Name the source in the text; the gallery adds its attribution.
-- A source outside the catalog cannot be read by the artifact before it is published: save_artifact with
-  new_sources adds it, and the dashboard works in the gallery once merged.
+- A source outside the catalog: add_source registers it (pending), and the artifact reads its table at once; list
+  it in sources of save_artifact, which proposes it with the dashboard.
 """
 
 
@@ -170,6 +170,8 @@ def describe_source(repo: Repository, sid: str, source: dict, site_url: str) -> 
         "mirror_url": repo.mirror_url(sid, site_url),
         "update_frequency": source.get("update_frequency"),
         "notes": source.get("notes"),
-        "page": f"{site_url.rstrip('/')}/sources/{sid}/",
+        # pending: registered with add_source, usable now, not merged yet (its pull request is reviewed)
+        "status": "pending" if repo.is_pending(sid) else "catalog",
+        "page": None if repo.is_pending(sid) else f"{site_url.rstrip('/')}/sources/{sid}/",
         "dashboards": [f"{site_url.rstrip('/')}/artifacts/{aid}/" for aid in repo.used_by(sid)],
     }

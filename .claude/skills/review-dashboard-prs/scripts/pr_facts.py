@@ -353,6 +353,17 @@ def main(argv: list[str]) -> int:
             "scan": scan_html(html, {u for u in declared if u}),
         }
 
+    # A source alone (add_source): the open dashboard pull requests that add the same source, reviewed with it
+    source_only = not artifacts and bool(sources)
+    included_in = []
+    if source_only:
+        for other in gh(f"repos/{repo}/pulls?state=open&per_page=100"):
+            if other["number"] == n or not any(label["name"] == "artifact" for label in other["labels"]):
+                continue
+            paths = {f["filename"] for f in gh(f"repos/{repo}/pulls/{other['number']}/files?per_page=100")}
+            if any(p.startswith("artifacts/") for p in paths) and any(f"sources/{sid}.yaml" in paths for sid in sources):
+                included_in.append(other["number"])
+
     gallery = []
     for meta_path in sorted((args.main / "artifacts").glob("*/meta.yaml")):
         meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
@@ -370,6 +381,7 @@ def main(argv: list[str]) -> int:
         "ci": ci, "preview": preview, "previous_reviews": reviews,
         "already_reviewed_at_head": any(head_sha.startswith(r["sha"]) for r in reviews),
         "sources": sources, "artifacts": artifacts, "gallery": gallery, "mirror_limit_bytes": mirror_limit,
+        "source_only": source_only, "included_in": sorted(included_in),
     }
     json.dump(facts, sys.stdout, ensure_ascii=False, indent=1, default=str)
     print()

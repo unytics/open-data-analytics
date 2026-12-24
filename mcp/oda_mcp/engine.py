@@ -100,12 +100,13 @@ class Engine:
 
     # --- the files of the tables -------------------------------------------------------------------------------
 
-    def table_file(self, sid: str) -> Path:
-        """A Parquet file of the source: its mirror, or its original downloaded and converted (kept cache_ttl_s)."""
-        mirror = self.repo.mirror_path(sid)
+    def table_file(self, sid: str, source: dict | None = None) -> Path:
+        """A Parquet file of the source: its mirror, or its original downloaded and converted (kept cache_ttl_s).
+        `source`: a source that is not in the catalog (add_source reads it before registering it)."""
+        mirror = self.repo.mirror_path(sid) if source is None else None
         if mirror:
             return mirror
-        source = self.repo.sources[sid]
+        source = source if source is not None else self.repo.sources[sid]
         target = self.tables_dir / f"{sid}.parquet"
         with self._guard:
             lock = self._locks.setdefault(sid, threading.Lock())
@@ -130,6 +131,20 @@ class Engine:
             partial.replace(target)
             self._columns.pop(sid, None)
             return target
+
+    def probe(self, sid: str, source: dict) -> list[str]:
+        """The columns of a source that is not in the catalog, read from its original (add_source): raises Refused
+        when it cannot be read as its format says."""
+        with self._guard:
+            self._columns.pop(sid, None)
+        target = self.tables_dir / f"{sid}.parquet"
+        target.unlink(missing_ok=True)  # read it again: another source of this id may have been read before
+        path = self.table_file(sid, source)
+        con = self._connection([path])
+        try:
+            return [row[0] for row in con.execute(f"describe select * from read_parquet('{path}')").fetchall()]
+        finally:
+            con.close()
 
     def columns(self, sid: str) -> list[str]:
         """The columns of the table of a source, as DuckDB reads them."""
