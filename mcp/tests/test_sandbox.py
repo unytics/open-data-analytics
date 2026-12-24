@@ -131,3 +131,22 @@ def test_secrets_leave_the_environment(monkeypatch):
 @pytest.mark.parametrize("text, value", [("3000MB", 3_000_000_000), ("1GB", 10**9), ("512MiB", 512 * 2**20), ("1234", 1234)])
 def test_sizes(text, value):
     assert parse_bytes(text) == value
+
+
+def test_the_server_keeps_its_secrets_when_its_app_is_read_again(monkeypatch):
+    """uvicorn reads `app` more than once: the secrets, gone from the environment after the first read, stay in the
+    settings of the server (a second read of the environment once lost them: no save_artifact, no origin check)."""
+    from oda_mcp import server
+    server.server_settings.cache_clear()
+    monkeypatch.setenv("GITHUB_TOKEN_ODA", "token")
+    monkeypatch.setenv("ORIGIN_AUTH", "origin")
+    monkeypatch.setenv("TURNSTILE_SECRET", "turnstile")
+    monkeypatch.delenv("ODA_PROCESS_MEMORY", raising=False)
+    try:
+        first = server.server_settings()
+        assert "GITHUB_TOKEN_ODA" not in os.environ
+        again = server.server_settings()
+        assert (again.github_token, again.origin_auth, again.turnstile_secret) == ("token", "origin", "turnstile")
+        assert again is first
+    finally:
+        server.server_settings.cache_clear()
