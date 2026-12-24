@@ -117,7 +117,9 @@ jobs:
           # keeps in memory (1 GiB at most, evicted by age), plus Python: 4 GiB. The writable memory of the process is
           # capped at 3000 MB (ODA_PROCESS_MEMORY, hardening.py: RLIMIT_DATA), which with the 1 GiB of /tmp stays under
           # the 4 GiB of the instance: a query that builds a huge value outside DuckDB's buffers gets "Out of Memory"
-          # instead of the instance being killed with every request in flight. Two instances at most, none when idle.
+          # instead of the instance being killed with every request in flight. Gen2 (a Linux kernel): the first
+          # generation (gVisor) does not count the large allocations of DuckDB (mmap) in RLIMIT_DATA, and a
+          # repeat('x', 3000000000) killed the instance ("Memory limit of 4096 MiB exceeded"). Two instances at most, none when idle.
           # Billing: request-based (--cpu-throttling): CPU is allocated, and billed, only while a request is being
           # processed, not for the whole life of an idle instance. The server does nothing outside a request: no
           # background task, no scheduler; MCP runs stateless with JSON answers, and the query timers, the download
@@ -129,7 +131,7 @@ jobs:
           gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --image "$IMAGE" \
             --service-account "$RUNTIME_ACCOUNT@$PROJECT_ID.iam.gserviceaccount.com" --port 8080 \
             --min-instances 0 --max-instances 2 --concurrency 20 \
-            --cpu 2 --memory 4Gi --timeout 150 --cpu-throttling --cpu-boost \
+            --cpu 2 --memory 4Gi --timeout 150 --cpu-throttling --cpu-boost --execution-environment gen2 \
             --set-env-vars "$envs" --update-secrets "$secrets" --quiet
           # The secrets opendata-mcp-github-token (the GitHub token of save_artifact), opendata-mcp-turnstile-secret and
           # opendata-mcp-origin-auth (Secret Manager, managed by Terraform): only the runtime account opendata-mcp reads

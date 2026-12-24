@@ -376,7 +376,7 @@ asks for a mirror. Mirrors outside Git come later (roadmap).
   also go through the allowlist of functions of BI Components. Every one of these is tested
   (`mcp/tests/test_sandbox.py`).
 - **The process** (`mcp/oda_mcp/hardening.py`): its writable memory is capped (`ODA_PROCESS_MEMORY`, 3000 MB on Cloud
-  Run, RLIMIT_DATA): `memory_limit` bounds the buffers of DuckDB only, and a value built by one expression
+  Run gen2, RLIMIT_DATA, which gen1 does not enforce on mmap): `memory_limit` bounds the buffers of DuckDB only, and a value built by one expression
   (`repeat('x', 1500000000)`) is allocated outside of them; past the cap that query gets "Out of Memory" and the
   instance goes on. The secrets (GitHub token, Turnstile, origin) are read once into the settings, then removed from
   the environment. The container runs as `nobody`.
