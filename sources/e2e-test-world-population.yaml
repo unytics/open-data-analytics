@@ -1,0 +1,28 @@
+title: World population by country (end-to-end test)
+description: 'Total population per country and year, 1960 onwards, from the World Bank, as packaged by the datasets
+  project. Test of add_source: not to be merged.'
+publisher: World Bank (via datasets/population)
+homepage: https://github.com/datasets/population
+original_url: https://raw.githubusercontent.com/datasets/population/main/data/population.csv
+format: csv
+size: 0.5 MB
+licence: CC BY 4.0
+licence_url: https://creativecommons.org/licenses/by/4.0/
+attribution: World Bank, CC BY 4.0
+update_frequency: yearly
+tags:
+- test
+columns:
+- name: Country Name
+  type: VARCHAR
+  description: Country or region
+- name: Country Code
+  type: VARCHAR
+  description: ISO 3166 alpha-3 code
+- name: Year
+  type: BIGINT
+  description: Year
+- name: Value
+  type: BIGINT
+  description: Population (people)
+cors: true
