@@ -200,13 +200,16 @@ if (SHOTS) await guide.screenshot({ path: join(SHOTS, 'use-in-claude.png'), full
 console.log(`guide: ${seen.title}, ${seen.shots.length} capture(s) of Claude or GitHub`);
 await guide.context().close();
 
-// The source pages
+// The source pages: each lists exactly the dashboards that read it (catalog.json), none for a source added alone
+const catalog = JSON.parse(await readFile(join(SITE, 'catalog.json'), 'utf8'));
 const sourceDirs = (await readdir(join(SITE, 'sources'), { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name);
 for (const sid of sourceDirs) {
   await page.goto(`${base}/sources/${sid}/`, { waitUntil: 'load' });
-  const n = await page.$$eval('.card', els => els.length);
+  const listed = await page.$$eval('.card', els => els.map(e => e.dataset.id).sort().join(', '));
+  const expected = catalog.artifacts.filter(a => (a.sources || []).includes(sid))
+    .map(a => new URL(a.url).pathname.split('/')[2]).sort().join(', ');
   const licence = await page.$eval('dl.facts', e => e.textContent.includes('Licence'));
-  if (!n) problems.push(`source page ${sid} lists no dashboard`);
+  if (listed !== expected) problems.push(`source page ${sid} lists [${listed}], its dashboards are [${expected}]`);
   if (!licence) problems.push(`source page ${sid} shows no licence`);
 }
 if (SHOTS && sourceDirs.length) {
