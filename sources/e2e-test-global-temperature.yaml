@@ -1,0 +1,28 @@
+title: Global temperature anomalies, annual (end-to-end test)
+description: 'Annual global mean surface temperature anomaly (land and ocean) in °C, from two series: NASA GISTEMP
+  since 1880 and GCAG since 1850, as packaged by the datasets project. Test of add_source: not to be merged.'
+publisher: NASA GISS and Met Office Hadley Centre (via datasets/global-temp)
+homepage: https://github.com/datasets/global-temp
+original_url: https://raw.githubusercontent.com/datasets/global-temp/main/data/annual.csv
+format: csv
+size: 6 KB
+licence: CC BY 4.0
+licence_url: https://creativecommons.org/licenses/by/4.0/
+attribution: datasets/global-temp, CC BY 4.0; NASA GISTEMP (public domain); HadCRUT.5 © British Crown Copyright,
+  Met Office, Open Government Licence v3
+update_frequency: monthly
+tags:
+- test
+- climate
+columns:
+- name: Source
+  type: VARCHAR
+  description: 'Series: GISTEMP or GCAG'
+- name: Year
+  type: BIGINT
+  description: Year
+- name: Mean
+  type: DOUBLE
+  description: Temperature anomaly in °C against the base period of the series
+notes: 'The last year can be partial (GCAG 2026: January to July, checked on 2026-12-24).'
+cors: true
