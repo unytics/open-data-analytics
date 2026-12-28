@@ -1,0 +1,52 @@
+title: Météo-France, températures du 25 décembre par station, depuis 1950
+description: Températures minimale et maximale relevées chaque 25 décembre, de 1950 à 2026, dans les stations météorologiques
+  de France métropolitaine (Corse comprise) qui comptent au moins 50 relevés de maximale un 25 décembre, dont celui
+  de 2026. Extrait des données climatologiques de base quotidiennes de Météo-France, toutes stations et tous départements.
+publisher: Météo-France
+homepage: https://www.data.gouv.fr/datasets/donnees-climatologiques-de-base-quotidiennes
+original_url: https://meteofrance.s3.sbg.io.cloud.ovh.net/data/synchro_ftp/BASE/QUOT/Q_83_latest-2025-2026_RR-T-Vent.csv.gz
+format: csv.gz
+cors: true
+size: '190 fichiers CSV compressés (deux par département), environ 1 Go ; miroir : moins de 1 Mo'
+licence: Licence Ouverte 2.0 (Etalab)
+licence_url: https://www.data.gouv.fr/pages/legal/licences/etalab-2-0
+attribution: Météo-France, Données climatologiques de base quotidiennes, Licence Ouverte 2.0
+update_frequency: daily
+temporal_coverage: 1950-2026
+spatial_coverage: France métropolitaine
+tags:
+- climate
+- weather
+- temperature
+- france
+columns:
+- name: id
+  type: VARCHAR
+  description: Numéro Météo-France de la station (NUM_POSTE), 8 chiffres
+- name: station
+  type: VARCHAR
+  description: Nom usuel de la station
+- name: departement
+  type: VARCHAR
+  description: Code du département, deux premiers chiffres du numéro (20 pour la Corse)
+- name: altitude
+  type: INTEGER
+  description: Altitude de la station en mètres
+- name: latitude
+  type: DOUBLE
+  description: Latitude en degrés
+- name: longitude
+  type: DOUBLE
+  description: Longitude en degrés
+- name: annee
+  type: INTEGER
+  description: Année du 25 décembre
+- name: tn
+  type: DOUBLE
+  description: Température minimale du 25 décembre sous abri, en °C (vide si absente)
+- name: tx
+  type: DOUBLE
+  description: Température maximale du 25 décembre sous abri, en °C
+notes: 'original_url est l''un des 190 fichiers du jeu (Var, 2025-2026) ; mirror_sql lit aussi les 189 autres, directement
+  chez Météo-France, d''où quelques minutes de calcul. Fichiers en csv.gz, que le navigateur ne lit pas : les pages
+  lisent le miroir. Les relevés récents peuvent encore être corrigés par Météo-France.'
