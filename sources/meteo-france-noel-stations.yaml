@@ -50,3 +50,20 @@ columns:
 notes: 'original_url est l''un des 190 fichiers du jeu (Var, 2025-2026) ; mirror_sql lit aussi les 189 autres, directement
   chez Météo-France, d''où quelques minutes de calcul. Fichiers en csv.gz, que le navigateur ne lit pas : les pages
   lisent le miroir. Les relevés récents peuvent encore être corrigés par Météo-France.'
+mirror: data/meteo-france-noel-stations.parquet
+mirror_sql: |
+  with fichiers as (
+    select NUM_POSTE as id, NOM_USUEL as station, left(NUM_POSTE, 2) as departement, ALTI::double::int as altitude,
+      LAT::double as latitude, LON::double as longitude, left(AAAAMMJJ, 4)::int as annee,
+      TN::double as tn, TX::double as tx
+    from read_csv(['{input}'] || list_filter(flatten(list_transform(range(1, 96), lambda d: list_transform(
+        ['previous-1950-2024', 'latest-2025-2026'], lambda p:
+        'https://meteofrance.s3.sbg.io.cloud.ovh.net/data/synchro_ftp/BASE/QUOT/Q_' || lpad(d::varchar, 2, '0')
+        || '_' || p || '_RR-T-Vent.csv.gz'))), lambda u: u not like '%/Q_83_latest-2025-2026_%'),
+      delim = ';', header = true, all_varchar = true)
+    where right(AAAAMMJJ, 4) = '1225' and TX is not null
+  )
+  select * from fichiers
+  where id in (select id from fichiers group by id having count(*) >= 50 and max(annee) = 2026)
+  order by id, annee
+mirror_refreshed: 2026-12-28
